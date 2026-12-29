@@ -1,0 +1,37 @@
+[project]
+name = "tallydesk-backend"
+version = "0.1.0"
+description = "TallyDesk 비교 API 서버"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.170.1",
+    "uvicorn>=0.58.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+# S: 보안 점검, DTZ: 시간대 없는 날짜 사용 점검
+select = ["E", "F", "W", "I", "UP", "B", "S", "DTZ", "RUF"]
+# 한글과 전각 문자를 다루므로 유사 문자 경고 제외
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.4",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
