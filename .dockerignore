@@ -1,0 +1,17 @@
+# 모두 막고 빌드에 쓰는 것만 엶. 비밀값과 새 파일이 이미지에 섞이지 않게 함
+*
+!frontend
+!backend
+frontend/node_modules
+frontend/dist
+frontend/**/*.tsbuildinfo
+frontend/coverage
+backend/*
+!backend/app
+!backend/pyproject.toml
+!backend/uv.lock
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/*.log
