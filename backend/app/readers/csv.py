@@ -3,7 +3,7 @@ import io
 from collections.abc import Iterator
 
 from app.readers.errors import ReadError, ReadErrorCode
-from app.readers.limits import collect_rows
+from app.readers.limits import DEFAULT_LIMITS, ReadLimits, collect_rows
 from app.table import Row, Sheet
 
 CSV_SHEET_NAME = "CSV"
@@ -34,10 +34,10 @@ def _iter_rows(text: str) -> Iterator[Row]:
             yield Row(number, tuple(value or None for value in values))
 
 
-def read_csv(data: bytes) -> Sheet:
+def read_csv(data: bytes, limits: ReadLimits = DEFAULT_LIMITS) -> Sheet:
     text = _decode(data)
     try:
-        return Sheet(CSV_SHEET_NAME, collect_rows(_iter_rows(text)))
+        return Sheet(CSV_SHEET_NAME, collect_rows(_iter_rows(text), limits))
     except csv.Error:
         raise ReadError(
             ReadErrorCode.CORRUPT_FILE,

@@ -12,6 +12,7 @@ import { ErrorNotice } from '../components/ErrorNotice'
 
 interface Props {
   result: ResultInfo
+  maxExportCells?: number
   onExpired: () => void
 }
 
@@ -25,7 +26,7 @@ function save(name: string, blob: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
-export function ExportPanel({ result, onExpired }: Props) {
+export function ExportPanel({ result, maxExportCells, onExpired }: Props) {
   const [includeMatches, setIncludeMatches] = useState(false)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
@@ -83,6 +84,12 @@ export function ExportPanel({ result, onExpired }: Props) {
         CSV를 엑셀에서 바로 열면 사번과 코드의 앞자리 0이 보이지 않을 수 있습니다. 앞자리 0이 있으면
         엑셀로 저장해 주세요.
       </p>
+      {maxExportCells !== undefined && (
+        <p className="hint">
+          엑셀은 행과 열을 곱한 칸 수가 {maxExportCells.toLocaleString()}칸까지 저장됩니다. 넘으면
+          CSV로 저장해 주세요.
+        </p>
+      )}
       {busy && <Busy>파일을 만드는 중입니다. 행이 많으면 시간이 걸릴 수 있습니다.</Busy>}
       {saved && <p role="status">{saved} 파일을 저장했습니다.</p>}
       {error && <ErrorNotice error={error} />}

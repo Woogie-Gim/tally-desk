@@ -1,16 +1,18 @@
 import { useEffect, useId, useRef, useState, type DragEvent } from 'react'
 import { ApiError, loadGoogleSheet, toApiError, uploadFile } from '../api/client'
-import type { SourceInfo } from '../api/types'
+import type { Limits, SourceInfo } from '../api/types'
 import { Busy } from './Busy'
 import { ErrorNotice } from './ErrorNotice'
 
 interface Props {
   label: string
   source: SourceInfo | null
+  // 아직 받지 못했으면 null. 이때는 서버가 크기를 확인함
+  limits: Limits | null
   onLoad: (source: SourceInfo) => void
 }
 
-export function FilePicker({ label, source, onLoad }: Props) {
+export function FilePicker({ label, source, limits, onLoad }: Props) {
   const inputRef = useRef<HTMLInputElement>(null)
   const running = useRef<AbortController | null>(null)
   const urlId = useId()
@@ -49,7 +51,7 @@ export function FilePicker({ label, source, onLoad }: Props) {
         }),
       )
     } else if (file) {
-      void load(`${file.name} 읽는 중`, (signal) => uploadFile(file, signal))
+      void load(`${file.name} 읽는 중`, (signal) => uploadFile(file, limits, signal))
     }
   }
 
@@ -88,7 +90,11 @@ export function FilePicker({ label, source, onLoad }: Props) {
             event.target.value = ''
           }}
         />
-        <p className="hint">xlsx, csv / 10MB, 5만 행까지</p>
+        <p className="hint">
+          xlsx, csv
+          {limits &&
+            ` / 파일마다 ${limits.max_file_mb}MB, ${limits.max_rows.toLocaleString()}행까지`}
+        </p>
       </div>
       <form
         className="sheet-form"

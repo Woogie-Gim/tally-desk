@@ -18,6 +18,8 @@ _STATUS_CODES = {
     "not_found": 404,
     "expired": 410,
     "store_full": 503,
+    "server_busy": 503,
+    "upload_timeout": 408,
     "google_unavailable": 502,
     "redirect_blocked": 502,
 }

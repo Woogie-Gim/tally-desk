@@ -3,7 +3,7 @@
 import threading
 from sys import getsizeof
 
-from app.readers import build_table, inspect_file, read_sheet
+from app.readers import ReadLimits, build_table, inspect_file, read_sheet
 from app.store import Parts
 from app.table import Sheet, Table
 
@@ -22,8 +22,11 @@ def estimate_bytes(sheet: Sheet) -> int:
 
 
 class SourceFile:
-    def __init__(self, filename: str, data: bytes, label: str | None = None) -> None:
-        info = inspect_file(filename, data)
+    def __init__(
+        self, filename: str, data: bytes, label: str | None = None, limits: ReadLimits | None = None
+    ) -> None:
+        self._limits = limits or ReadLimits()
+        info = inspect_file(filename, data, self._limits)
         self.label = label or filename
         self.format = info.format
         self.sheet_names = info.sheet_names
@@ -40,7 +43,7 @@ class SourceFile:
         with self._lock:
             if name not in self._sheets:
                 # 원본을 버린 뒤에는 유일한 시트가 이미 읽혀 있음
-                sheet = read_sheet(self._filename, self._data or b"", name)
+                sheet = read_sheet(self._filename, self._data or b"", name, self._limits)
                 self._sizes[sheet.name] = estimate_bytes(sheet)
                 self._sheets[sheet.name] = sheet
                 if set(self._sheets) >= set(self.sheet_names):
@@ -60,7 +63,7 @@ class SourceFile:
             return name in self._sheets
 
     def table(self, sheet_name: str | None, header_row: int | None) -> Table:
-        return build_table(self.sheet(sheet_name), header_row)
+        return build_table(self.sheet(sheet_name), header_row, self._limits)
 
     def parts(self) -> Parts:
         with self._lock:

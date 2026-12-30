@@ -9,6 +9,13 @@ export interface ErrorBody {
   solution: string
 }
 
+/** 서버의 실제 설정값 */
+export interface Limits {
+  max_file_mb: number
+  max_rows: number
+  max_export_cells: number
+}
+
 export interface Template {
   id: string
   name: string

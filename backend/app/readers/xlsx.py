@@ -14,10 +14,8 @@ from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.workbook import Workbook
 
 from app.readers.errors import ReadError, ReadErrorCode
-from app.readers.limits import MAX_COLUMNS, collect_rows
+from app.readers.limits import DEFAULT_LIMITS, MAX_COLUMNS, ReadLimits, collect_rows
 from app.table import CellValue, Row, Sheet
-
-MAX_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 
 # 00000, 000-00-00000처럼 자릿수를 0으로 채우는 표시 형식
 _ZERO_PADDED_FORMAT = re.compile(r"0[0-]*0")
@@ -32,13 +30,13 @@ def _corrupt() -> ReadError:
 
 
 @contextmanager
-def _open_workbook(data: bytes) -> Iterator[Workbook]:
+def _open_workbook(data: bytes, limits: ReadLimits) -> Iterator[Workbook]:
     """통합 문서를 열고, 읽는 중 생긴 라이브러리 오류를 손상 파일 오류로 바꿈."""
     workbook = None
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             total = sum(info.file_size for info in archive.infolist())
-        if total > MAX_UNCOMPRESSED_BYTES:
+        if total > limits.uncompressed_bytes:
             raise ReadError(
                 ReadErrorCode.UNCOMPRESSED_TOO_LARGE,
                 "파일의 압축을 푼 크기가 너무 큽니다.",
@@ -56,8 +54,8 @@ def _open_workbook(data: bytes) -> Iterator[Workbook]:
             workbook.close()
 
 
-def list_xlsx_sheets(data: bytes) -> tuple[str, ...]:
-    with _open_workbook(data) as workbook:
+def list_xlsx_sheets(data: bytes, limits: ReadLimits = DEFAULT_LIMITS) -> tuple[str, ...]:
+    with _open_workbook(data, limits) as workbook:
         return tuple(sheet.title for sheet in workbook.worksheets)
 
 
@@ -139,8 +137,8 @@ def _iter_rows(sheet, merges: list[Merge]) -> Iterator[Row]:
             active[column] = (last_row, values[column])
 
 
-def read_xlsx(data: bytes, sheet_name: str | None) -> Sheet:
-    with _open_workbook(data) as workbook:
+def read_xlsx(data: bytes, sheet_name: str | None, limits: ReadLimits = DEFAULT_LIMITS) -> Sheet:
+    with _open_workbook(data, limits) as workbook:
         sheets = {sheet.title: sheet for sheet in workbook.worksheets}
         if not sheets:
             raise ReadError(
@@ -162,7 +160,7 @@ def read_xlsx(data: bytes, sheet_name: str | None) -> Sheet:
         with sheet._get_source() as source:
             merges, uncalculated = _scan_xml(source)
         try:
-            rows = collect_rows(_iter_rows(sheet, merges))
+            rows = collect_rows(_iter_rows(sheet, merges), limits)
         except ReadError as error:
             if error.code == ReadErrorCode.EMPTY_SHEET and uncalculated:
                 raise _formula_error("시트의 모든 값이 계산되지 않은 수식입니다.") from None

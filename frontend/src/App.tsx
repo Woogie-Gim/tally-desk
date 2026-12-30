@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   discard,
+  fetchLimits,
   isExpired,
   loadSample,
   runCompare,
@@ -8,7 +9,7 @@ import {
   toApiError,
   type ApiError,
 } from './api/client'
-import type { ResultInfo, Side, SourceInfo, TableRef } from './api/types'
+import type { Limits, ResultInfo, Side, SourceInfo, TableRef } from './api/types'
 import { Busy } from './components/Busy'
 import { ErrorNotice } from './components/ErrorNotice'
 import { FilePicker } from './components/FilePicker'
@@ -61,6 +62,7 @@ export function App() {
   const [comparing, setComparing] = useState(false)
   const [trying, setTrying] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
+  const [limits, setLimits] = useState<Limits | null>(null)
   const [attempt, setAttempt] = useState(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const firstRender = useRef(true)
@@ -101,6 +103,16 @@ export function App() {
     if (firstRender.current) firstRender.current = false
     else headingRef.current?.focus()
   }, [step])
+
+  // 받지 못했으면 단계를 옮길 때 다시 요청. 실패해도 진행에는 지장이 없어 알리지 않음
+  useEffect(() => {
+    if (limits) return
+    const controller = new AbortController()
+    fetchLimits(controller.signal)
+      .then(setLimits)
+      .catch(() => undefined)
+    return () => controller.abort()
+  }, [limits, step])
 
   const needsSuggestion = step === 3 && draft === null
   useEffect(() => {
@@ -287,6 +299,7 @@ export function App() {
                 key={side}
                 label={labels[side]}
                 source={sources[side]}
+                limits={limits}
                 onLoad={(source) => replaceSource(side, source)}
               />
             ))}
@@ -332,6 +345,7 @@ export function App() {
           <ResultStep
             key={result.id}
             result={result}
+            maxExportCells={limits?.max_export_cells}
             onCompareAgain={() => go(3)}
             onUploadAgain={uploadAgain}
           />

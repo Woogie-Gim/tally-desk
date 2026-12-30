@@ -8,11 +8,13 @@ import { SummaryCards } from './SummaryCards'
 
 interface Props {
   result: ResultInfo
+  // 엑셀로 저장할 수 있는 칸 수. 아직 받지 못했으면 없음
+  maxExportCells?: number
   onCompareAgain: () => void
   onUploadAgain: () => void
 }
 
-export function ResultStep({ result, onCompareAgain, onUploadAgain }: Props) {
+export function ResultStep({ result, maxExportCells, onCompareAgain, onUploadAgain }: Props) {
   const { summary, names } = result
   const [view, setView] = useState(FIRST_VIEW)
   const [money, setMoney] = useState(result.main_money)
@@ -92,7 +94,7 @@ export function ResultStep({ result, onCompareAgain, onUploadAgain }: Props) {
           까지 볼 수 있습니다.
         </span>
       </div>
-      <ExportPanel result={result} onExpired={onExpired} />
+      <ExportPanel result={result} maxExportCells={maxExportCells} onExpired={onExpired} />
       <ResultTable
         result={result}
         view={view}

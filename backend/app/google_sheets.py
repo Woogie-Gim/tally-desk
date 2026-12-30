@@ -9,6 +9,7 @@ import httpx2
 
 from app.body import read_limited
 from app.errors import UserError
+from app.readers import ReadLimits
 
 SHEETS_HOST = "docs.google.com"
 _LOGIN_HOST = "accounts.google.com"
@@ -90,15 +91,15 @@ def _check_redirect(url: httpx2.URL) -> None:
         )
 
 
-async def download_csv(client: httpx2.AsyncClient, link: SheetLink) -> bytes:
+async def download_csv(client: httpx2.AsyncClient, link: SheetLink, limits: ReadLimits) -> bytes:
     try:
         async with asyncio.timeout(_TOTAL_TIMEOUT):
-            return await _download(client, httpx2.URL(link.export_url()))
+            return await _download(client, httpx2.URL(link.export_url()), limits)
     except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError):
         raise _unavailable() from None
 
 
-async def _download(client: httpx2.AsyncClient, url: httpx2.URL) -> bytes:
+async def _download(client: httpx2.AsyncClient, url: httpx2.URL, limits: ReadLimits) -> bytes:
     for _ in range(_MAX_REDIRECTS + 1):
         # 이동할 주소를 매번 확인하려고 자동 리다이렉트를 끔
         async with client.stream("GET", url, follow_redirects=False) as response:
@@ -108,7 +109,7 @@ async def _download(client: httpx2.AsyncClient, url: httpx2.URL) -> bytes:
                 continue
             _check_response(response)
             return await read_limited(
-                response.aiter_bytes(), response.headers.get("content-length")
+                response.aiter_bytes(), response.headers.get("content-length"), limits
             )
     raise _unavailable()
 

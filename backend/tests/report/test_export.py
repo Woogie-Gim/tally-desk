@@ -300,11 +300,9 @@ def test_차이가_없으면_요약만_만들고_0건임을_적는다() -> None:
     assert places["일치"] == "저장할 때 제외함"
 
 
-def test_칸이_너무_많으면_만들기_전에_알린다(payroll, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(xlsx_file, "MAX_CELLS", 10)
-
-    with pytest.raises(ExportTooLargeError):
-        read_xlsx(payroll)
+def test_칸이_너무_많으면_만들기_전에_알린다(payroll) -> None:
+    with pytest.raises(ExportTooLargeError, match=r"\d+칸이라 .* 10칸까지"):
+        xlsx_file.write_xlsx(payroll, include_matches=False, saved_at=SAVED_AT, max_cells=10)
 
 
 def test_파일_이름에_템플릿과_시각을_넣는다(payroll) -> None:

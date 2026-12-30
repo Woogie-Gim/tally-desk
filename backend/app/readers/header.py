@@ -3,7 +3,13 @@ from math import ceil
 from openpyxl.utils import get_column_letter
 
 from app.readers.errors import ReadError, ReadErrorCode
-from app.readers.limits import HEADER_SCAN_ROWS, MAX_COLUMNS, MAX_DATA_ROWS, too_many_rows
+from app.readers.limits import (
+    DEFAULT_LIMITS,
+    HEADER_SCAN_ROWS,
+    MAX_COLUMNS,
+    ReadLimits,
+    too_many_rows,
+)
 from app.table import CellValue, Row, Sheet, Table, cell_to_text, is_blank
 
 # 가장 넓은 행 대비 이 비율 이상 채워져야 헤더 후보로 봄
@@ -54,7 +60,9 @@ def _column_names(header: Row, width: int) -> tuple[str, ...]:
     return tuple(names)
 
 
-def build_table(sheet: Sheet, header_row: int | None = None) -> Table:
+def build_table(
+    sheet: Sheet, header_row: int | None = None, limits: ReadLimits = DEFAULT_LIMITS
+) -> Table:
     """헤더 행을 기준으로 열 이름과 데이터 행을 나눔. header_row는 원본 행 번호."""
     number = guess_header_row(sheet) if header_row is None else header_row
     header = next((row for row in sheet.rows if row.number == number), None)
@@ -71,8 +79,8 @@ def build_table(sheet: Sheet, header_row: int | None = None) -> Table:
             "헤더 행 아래에 데이터가 없습니다.",
             "헤더 행을 더 위쪽으로 바꾸거나 다른 시트를 골라 주세요.",
         )
-    if len(data) > MAX_DATA_ROWS:
-        raise too_many_rows()
+    if len(data) > limits.data_rows:
+        raise too_many_rows(limits)
 
     # 계산값 없는 수식뿐인 열도 목록에 남겨 사용자가 알 수 있게 함
     formula_columns = [column + 1 for column in sheet.uncalculated if column < MAX_COLUMNS]

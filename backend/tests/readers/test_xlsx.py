@@ -12,11 +12,11 @@ from xlsx_helpers import make_xlsx
 from app.readers import (
     ReadError,
     ReadErrorCode,
+    ReadLimits,
     build_table,
     guess_header_row,
     inspect_file,
     read_sheet,
-    xlsx,
 )
 
 
@@ -194,10 +194,11 @@ def test_엑셀이_아닌_zip은_손상으로_알려준다() -> None:
     assert error_code("a.xlsx", buffer.getvalue()) == ReadErrorCode.CORRUPT_FILE
 
 
-def test_압축을_풀면_너무_큰_파일을_거부한다(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(xlsx, "MAX_UNCOMPRESSED_BYTES", 1000)
+def test_압축을_풀면_너무_큰_파일을_거부한다() -> None:
+    with pytest.raises(ReadError) as error:
+        read_sheet("a.xlsx", make_xlsx(["가"]), limits=ReadLimits(uncompressed_bytes=1000))
 
-    assert error_code("a.xlsx", make_xlsx(["가"])) == ReadErrorCode.UNCOMPRESSED_TOO_LARGE
+    assert error.value.code == ReadErrorCode.UNCOMPRESSED_TOO_LARGE
 
 
 def test_계산된_값이_없는_수식은_위치를_남기고_계속_읽는다() -> None:

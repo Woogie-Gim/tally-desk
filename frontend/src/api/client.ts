@@ -3,6 +3,7 @@ import type {
   ErrorBody,
   ItemPage,
   ItemQuery,
+  Limits,
   Mode,
   Preview,
   PreviousSettings,
@@ -68,8 +69,6 @@ function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> 
   return request<T>(path, postInit(body, signal))
 }
 
-export const MAX_FILE_BYTES = 10 * 1024 * 1024
-
 export function toApiError(error: unknown): ApiError {
   return error instanceof ApiError ? error : new ApiError(UNREACHABLE)
 }
@@ -78,7 +77,15 @@ export function fetchTemplates(signal?: AbortSignal): Promise<Template[]> {
   return request('/templates', { signal })
 }
 
-export async function uploadFile(file: File, signal?: AbortSignal): Promise<SourceInfo> {
+export function fetchLimits(signal?: AbortSignal): Promise<Limits> {
+  return request('/limits', { signal })
+}
+
+export async function uploadFile(
+  file: File,
+  limits: Limits | null,
+  signal?: AbortSignal,
+): Promise<SourceInfo> {
   // 서버도 다시 확인하지만 큰 파일을 보내기 전에 바로 알림
   if (!/\.(xlsx|csv)$/i.test(file.name)) {
     throw new ApiError({
@@ -87,10 +94,10 @@ export async function uploadFile(file: File, signal?: AbortSignal): Promise<Sour
       solution: '엑셀에서 xlsx 형식으로 저장한 뒤 올려 주세요.',
     })
   }
-  if (file.size > MAX_FILE_BYTES) {
+  if (limits && file.size > limits.max_file_mb * 1024 * 1024) {
     throw new ApiError({
       code: 'file_too_large',
-      message: '파일이 10MB를 넘습니다.',
+      message: `파일이 ${limits.max_file_mb}MB를 넘습니다.`,
       solution: '필요한 시트나 기간만 남겨 다시 저장해 주세요.',
     })
   }

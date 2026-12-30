@@ -1,20 +1,20 @@
 import asyncio
 import logging
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx2
 from fastapi import FastAPI
 
-from app.api import compare, health, results, samples, sources
+from app.api import compare, health, limits, results, samples, sources
 from app.api.errors import install_error_handlers
 from app.api.state import AppState
+from app.config import ServerLimits, load_limits
+from app.readers.limits import MB
 from app.store import MemoryStore
 from app.version import APP_VERSION
 from app.worker import HeavyWorker
 
-DEFAULT_STORE_MB = 300
 PURGE_INTERVAL_SECONDS = 60
 
 
@@ -26,18 +26,24 @@ async def _purge_forever(store: MemoryStore) -> None:
 
 
 def create_app(
-    store: MemoryStore | None = None, transport: httpx2.AsyncBaseTransport | None = None
+    store: MemoryStore | None = None,
+    transport: httpx2.AsyncBaseTransport | None = None,
+    server_limits: ServerLimits | None = None,
 ) -> FastAPI:
-    """store와 transport는 테스트에서 시계, 용량, 외부 응답을 바꿀 때 씀."""
+    """인자는 테스트에서 시계, 용량, 외부 응답을 바꿀 때 씀. 평소에는 환경변수를 따름."""
+    server_limits = server_limits or load_limits()
     if store is None:
-        store = MemoryStore(int(os.environ.get("TALLYDESK_STORE_MB", DEFAULT_STORE_MB)) * 1024**2)
+        store = MemoryStore(server_limits.store_mb * MB)
     # 요청 주소에 구글 문서 ID가 들어가므로 접속 기록을 남기지 않음
     logging.getLogger("httpx2").setLevel(logging.WARNING)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with httpx2.AsyncClient(transport=transport, timeout=15) as http:
-            app.state.tallydesk = AppState(store, HeavyWorker(), http)
+            worker = HeavyWorker(
+                server_limits.heavy_jobs, server_limits.waiting_jobs, server_limits.wait_seconds
+            )
+            app.state.tallydesk = AppState(store, worker, http, server_limits)
             purge_task = asyncio.create_task(_purge_forever(store))
             try:
                 yield
@@ -54,7 +60,7 @@ def create_app(
         lifespan=lifespan,
     )
     install_error_handlers(app)
-    for module in (health, sources, samples, compare, results):
+    for module in (health, limits, sources, samples, compare, results):
         app.include_router(module.router, prefix="/api")
     return app
 

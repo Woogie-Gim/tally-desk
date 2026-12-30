@@ -211,13 +211,13 @@ async def get_summary(body: ResultRef, state: State) -> ResultInfo:
 @router.post("/items")
 async def list_items(body: ItemsRequest, state: State) -> ItemPage:
     stored = state.store.get(body.result_id, StoredResult)
-    return await state.worker.run(_item_page, stored, body)
+    return await state.worker.run_light(_item_page, stored, body)
 
 
 @router.post("/detail")
 async def get_detail(body: DetailRequest, state: State) -> Detail:
     stored = state.store.get(body.result_id, StoredResult)
-    return await state.worker.run(_detail, stored, body)
+    return await state.worker.run_light(_detail, stored, body)
 
 
 @router.post("/export")
@@ -225,7 +225,7 @@ async def export_result(body: ExportRequest, state: State) -> Response:
     """화면의 필터와 관계없이 전체 결과를 파일로 만듦."""
     report = state.store.get(body.result_id, StoredResult).report
     now = dt.datetime.now(KST)
-    content = await state.worker.run(_export, report, body, now)
+    content = await state.worker.run(_export, report, body, now, state.limits.export_cells)
     name = quote(file_name(report, body.format, now))
     return Response(
         content,
@@ -242,10 +242,12 @@ async def discard_result(body: ResultRef, state: State) -> None:
     state.store.delete(body.result_id)
 
 
-def _export(report: Report, body: ExportRequest, now: dt.datetime) -> bytes:
+def _export(report: Report, body: ExportRequest, now: dt.datetime, max_cells: int) -> bytes:
     if body.format == "csv":
         return write_csv(report, include_matches=body.include_matches)
-    return write_xlsx(report, include_matches=body.include_matches, saved_at=now)
+    return write_xlsx(
+        report, include_matches=body.include_matches, saved_at=now, max_cells=max_cells
+    )
 
 
 def result_info(state: AppState, result_id: str) -> ResultInfo:

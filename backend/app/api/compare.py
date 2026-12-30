@@ -91,7 +91,7 @@ async def create_result(body: CompareRequest, state: State) -> ResultInfo:
 
 def _load_table(state: AppState, ref: TableRef) -> tuple[Table, Sheet, Parts, str]:
     source, sheet = load_sheet(state, ref.source_id, ref.sheet)
-    table = build_table(sheet, ref.header_row)
+    table = build_table(sheet, ref.header_row, state.limits.read)
     return table, sheet, source.sheet_parts(sheet.name), source.label
 
 

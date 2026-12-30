@@ -21,7 +21,7 @@ from app.report.texts import describe_conditions
 from app.table import cell_to_text
 
 # 한 파일에 담는 칸 수. 넘으면 서버 메모리를 과도하게 써서 csv를 안내
-MAX_CELLS = 1_500_000
+DEFAULT_MAX_CELLS = 1_500_000
 # 엑셀은 1900년 3월 앞의 날짜를 하루 다르게 셈
 _FIRST_DATE = dt.date(1900, 3, 1)
 # 엑셀 숫자가 정확하게 담는 자릿수
@@ -69,10 +69,10 @@ _TO_CHECK = (Category.LEFT_ONLY, Category.RIGHT_ONLY, Category.REVIEW)
 
 
 class ExportTooLargeError(UserError):
-    def __init__(self) -> None:
+    def __init__(self, cells: int, max_cells: int) -> None:
         super().__init__(
             "export_too_large",
-            "결과가 커서 엑셀 파일로 만들 수 없습니다.",
+            f"결과가 {cells:,}칸이라 엑셀 파일로 만들 수 없습니다. {max_cells:,}칸까지 됩니다.",
             "일치 항목을 빼거나, 비교할 열을 줄이거나, CSV로 저장해 주세요.",
         )
 
@@ -139,10 +139,17 @@ def _to_date(value: dt.date) -> dt.date:
     return value.date() if isinstance(value, dt.datetime) else value
 
 
-def write_xlsx(report: Report, *, include_matches: bool, saved_at: dt.datetime) -> bytes:
+def write_xlsx(
+    report: Report,
+    *,
+    include_matches: bool,
+    saved_at: dt.datetime,
+    max_cells: int = DEFAULT_MAX_CELLS,
+) -> bytes:
     tables = build_tables(report, include_matches=include_matches)
-    if sum(table.row_count * len(table.columns) for table in tables) > MAX_CELLS:
-        raise ExportTooLargeError
+    cells = sum(table.row_count * len(table.columns) for table in tables)
+    if cells > max_cells:
+        raise ExportTooLargeError(cells, max_cells)
     buffer = io.BytesIO()
     with xlsxwriter.Workbook(buffer, {"in_memory": True}) as book:
         book.set_properties(

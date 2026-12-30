@@ -103,6 +103,8 @@ beforeEach(() => {
   ]
   answers = {
     'GET /api/templates': () => Response.json(TEMPLATES),
+    'GET /api/limits': () =>
+      Response.json({ max_file_mb: 3, max_rows: 7000, max_export_cells: 90_000 }),
     'POST /api/sources/file': () => Response.json(uploads.shift()),
     'POST /api/settings/suggest': () => Response.json(SETTINGS),
     'POST /api/results': () => Response.json(RESULT),
@@ -288,13 +290,31 @@ test('구글시트 주소를 서버에 보내고 오류의 원인과 해결 방�
   expect(sent('/api/sources/google-sheet')).toEqual([{ url: '주소' }])
 })
 
+test('용량 안내는 서버의 설정값으로 표시한다', async () => {
+  await goToFiles()
+
+  expect(screen.getAllByText('xlsx, csv / 파일마다 3MB, 7,000행까지')).toHaveLength(2)
+})
+
+test('설정값을 받지 못하면 안내를 비우고 단계를 옮길 때 다시 요청한다', async () => {
+  const answer = answers['GET /api/limits'] as Answer
+  answers['GET /api/limits'] = () => Promise.reject(new TypeError('network'))
+  await goToFiles()
+  expect(screen.getAllByText('xlsx, csv')).toHaveLength(2)
+
+  answers['GET /api/limits'] = answer
+  click('이전')
+  next()
+  expect(await screen.findAllByText(/7,000행까지/)).toHaveLength(2)
+})
+
 test('너무 큰 파일, 다른 형식, 여러 파일은 보내기 전에 알린다', async () => {
   await goToFiles()
   const big = file('큰파일.xlsx')
-  Object.defineProperty(big, 'size', { value: 10 * 1024 * 1024 + 1 })
+  Object.defineProperty(big, 'size', { value: 3 * 1024 * 1024 + 1 })
 
   choose('통장', big)
-  expect(await screen.findByRole('alert')).toHaveTextContent('10MB를 넘습니다')
+  expect(await screen.findByRole('alert')).toHaveTextContent('3MB를 넘습니다')
   choose('통장', file('문서.pdf'))
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('xlsx와 csv가 아닌'))
   fireEvent.drop(screen.getByTestId('drop-통장'), { dataTransfer: { files: [file(), file()] } })

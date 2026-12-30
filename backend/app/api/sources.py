@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Iterable
 from typing import Annotated, Literal
 from urllib.parse import unquote
@@ -9,13 +10,15 @@ from app.api.state import AppState, State
 from app.body import read_limited
 from app.errors import UserError
 from app.google_sheets import download_csv, parse_link
-from app.readers import ReadError, build_table, guess_header_row
+from app.readers import ReadError, ReadLimits, build_table, guess_header_row
 from app.sources import SourceFile
 from app.store import StoreFullError
 from app.table import Sheet, cell_to_text
 
 PREVIEW_ROWS = 20
 _MAX_PREVIEW_TEXT = 200
+# 멈춘 연결이 자리를 계속 차지하지 않게 함
+_UPLOAD_TIMEOUT = 300
 
 router = APIRouter(prefix="/sources", tags=["파일"])
 
@@ -79,7 +82,7 @@ class PreviewRequest(SourceRef):
     header_row: int | None = Field(default=None, ge=1)
 
 
-def make_preview(sheet: Sheet, header_row: int | None) -> Preview:
+def make_preview(sheet: Sheet, header_row: int | None, limits: ReadLimits) -> Preview:
     guessed = guess_header_row(sheet)
     preview = Preview(
         sheet=sheet.name,
@@ -98,7 +101,7 @@ def make_preview(sheet: Sheet, header_row: int | None) -> Preview:
         problem=None,
     )
     try:
-        table = build_table(sheet, header_row)
+        table = build_table(sheet, header_row, limits)
     except ReadError as error:
         preview.problem = ErrorBody.of(error)
         return preview
@@ -138,9 +141,9 @@ def add_source(
     state: AppState, filename: str, data: bytes, origin: Literal["file", "google_sheet"]
 ) -> SourceInfo:
     label = "구글시트" if origin == "google_sheet" else filename
-    source = SourceFile(filename, data, label)
+    source = SourceFile(filename, data, label, state.limits.read)
     try:
-        preview = make_preview(source.sheet(), None)
+        preview = make_preview(source.sheet(), None, state.limits.read)
     except ReadError as error:
         # 시트가 여러 개면 첫 시트를 못 읽어도 다른 시트를 고를 수 있음
         if len(source.sheet_names) < 2:
@@ -177,7 +180,7 @@ def _preview_source(state: AppState, request: PreviewRequest) -> Preview:
         _, sheet = load_sheet(state, request.source_id, request.sheet)
     except ReadError as error:
         return _empty_preview(request.sheet or "", error)
-    return make_preview(sheet, request.header_row)
+    return make_preview(sheet, request.header_row, state.limits.read)
 
 
 @router.post("/file")
@@ -189,14 +192,26 @@ async def upload_file(
     multipart는 큰 파일을 디스크 임시 파일로 내리므로 쓰지 않음. 파일 이름은 접속 로그에
     남지 않도록 주소가 아닌 헤더(퍼센트 인코딩)로 받음.
     """
-    data = await read_limited(request.stream(), request.headers.get("content-length"))
-    return await state.worker.run(add_source, state, unquote(x_filename), data, "file")
+    declared = request.headers.get("content-length")
+    with state.worker.holding_file():
+        try:
+            async with asyncio.timeout(_UPLOAD_TIMEOUT):
+                data = await read_limited(request.stream(), declared, state.limits.read)
+        except TimeoutError:
+            raise UserError(
+                "upload_timeout",
+                "파일을 받는 데 너무 오래 걸려 중단했습니다.",
+                "인터넷 연결을 확인하고 다시 올려 주세요.",
+            ) from None
+        return await state.worker.run(add_source, state, unquote(x_filename), data, "file")
 
 
 @router.post("/google-sheet")
 async def load_google_sheet(body: GoogleSheetRequest, state: State) -> SourceInfo:
-    data = await download_csv(state.http, parse_link(body.url))
-    return await state.worker.run(add_source, state, "sheet.csv", data, "google_sheet")
+    link = parse_link(body.url)
+    with state.worker.holding_file():
+        data = await download_csv(state.http, link, state.limits.read)
+        return await state.worker.run(add_source, state, "sheet.csv", data, "google_sheet")
 
 
 @router.post("/preview")

@@ -3,10 +3,10 @@
 from dataclasses import dataclass
 from pathlib import PurePath
 
-from app.readers import limits
 from app.readers.csv import CSV_SHEET_NAME, read_csv
 from app.readers.errors import ReadError, ReadErrorCode
 from app.readers.header import build_table, guess_header_row
+from app.readers.limits import DEFAULT_LIMITS, ReadLimits, file_too_large
 from app.readers.xlsx import list_xlsx_sheets, read_xlsx
 from app.table import Sheet
 
@@ -14,6 +14,7 @@ __all__ = [
     "FileInfo",
     "ReadError",
     "ReadErrorCode",
+    "ReadLimits",
     "build_table",
     "guess_header_row",
     "inspect_file",
@@ -32,10 +33,10 @@ class FileInfo:
     sheet_names: tuple[str, ...]
 
 
-def _check_format(filename: str, data: bytes) -> str:
+def _check_format(filename: str, data: bytes, limits: ReadLimits) -> str:
     """확장자와 실제 내용을 함께 확인해 xlsx 또는 csv를 반환."""
-    if len(data) > limits.MAX_FILE_BYTES:
-        raise limits.file_too_large()
+    if len(data) > limits.file_bytes:
+        raise file_too_large(limits)
     extension = PurePath(filename).suffix.lower()
     if extension not in (".xlsx", ".csv"):
         raise ReadError(
@@ -64,15 +65,20 @@ def _check_format(filename: str, data: bytes) -> str:
     return extension.removeprefix(".")
 
 
-def inspect_file(filename: str, data: bytes) -> FileInfo:
+def inspect_file(filename: str, data: bytes, limits: ReadLimits = DEFAULT_LIMITS) -> FileInfo:
     """시트 선택에 필요한 형식과 시트 이름을 반환."""
-    file_format = _check_format(filename, data)
-    names = (CSV_SHEET_NAME,) if file_format == "csv" else list_xlsx_sheets(data)
+    file_format = _check_format(filename, data, limits)
+    names = (CSV_SHEET_NAME,) if file_format == "csv" else list_xlsx_sheets(data, limits)
     return FileInfo(file_format, names)
 
 
-def read_sheet(filename: str, data: bytes, sheet_name: str | None = None) -> Sheet:
+def read_sheet(
+    filename: str,
+    data: bytes,
+    sheet_name: str | None = None,
+    limits: ReadLimits = DEFAULT_LIMITS,
+) -> Sheet:
     """시트 하나를 읽음. sheet_name이 없으면 첫 시트. csv는 sheet_name을 쓰지 않음."""
-    if _check_format(filename, data) == "csv":
-        return read_csv(data)
-    return read_xlsx(data, sheet_name)
+    if _check_format(filename, data, limits) == "csv":
+        return read_csv(data, limits)
+    return read_xlsx(data, sheet_name, limits)
