@@ -6,8 +6,8 @@ from decimal import Decimal
 
 import msoffcrypto.format.ooxml
 import pytest
-from helpers import make_xlsx
 from openpyxl import Workbook
+from xlsx_helpers import make_xlsx
 
 from app.readers import (
     ReadError,

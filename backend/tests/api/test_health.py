@@ -18,7 +18,7 @@ def test_없는_API_경로는_404를_반환한다(client: TestClient) -> None:
 
 
 def test_앱_버전은_pyproject와_같다() -> None:
-    pyproject = Path(__file__).parents[1] / "pyproject.toml"
+    pyproject = Path(__file__).parents[2] / "pyproject.toml"
     project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
 
     assert project["version"] == APP_VERSION

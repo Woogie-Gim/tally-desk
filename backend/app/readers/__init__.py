@@ -35,11 +35,7 @@ class FileInfo:
 def _check_format(filename: str, data: bytes) -> str:
     """확장자와 실제 내용을 함께 확인해 xlsx 또는 csv를 반환."""
     if len(data) > limits.MAX_FILE_BYTES:
-        raise ReadError(
-            ReadErrorCode.FILE_TOO_LARGE,
-            "파일이 10MB를 넘습니다.",
-            "필요한 시트나 기간만 남겨 다시 저장해 주세요.",
-        )
+        raise limits.file_too_large()
     extension = PurePath(filename).suffix.lower()
     if extension not in (".xlsx", ".csv"):
         raise ReadError(

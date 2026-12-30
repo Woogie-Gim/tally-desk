@@ -10,6 +10,14 @@ MAX_COLUMNS = 200
 HEADER_SCAN_ROWS = 20
 
 
+def file_too_large() -> ReadError:
+    return ReadError(
+        ReadErrorCode.FILE_TOO_LARGE,
+        "파일이 10MB를 넘습니다.",
+        "필요한 시트나 기간만 남겨 다시 저장해 주세요.",
+    )
+
+
 def too_many_rows() -> ReadError:
     return ReadError(
         ReadErrorCode.TOO_MANY_ROWS,

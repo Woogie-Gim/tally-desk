@@ -1,5 +1,5 @@
 import pytest
-from helpers import make_xlsx
+from xlsx_helpers import make_xlsx
 
 from app.readers import ReadError, ReadErrorCode, build_table, read_sheet
 
