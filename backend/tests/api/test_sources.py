@@ -82,7 +82,7 @@ def test_데이터가_없는_헤더_행을_고르면_이유와_미리보기를_�
 def test_계산값_없는_수식은_경고로_알린다(client: TestClient) -> None:
     preview = upload(client, "a.xlsx", make_xlsx(["코드", "합계"], ["1", "=1+1"])).json()["preview"]
 
-    assert "1개" in preview["warnings"][0]
+    assert "1개 있습니다(합계 열)" in preview["warnings"][0]
     assert preview["columns"] == [
         {"name": "코드", "uncalculated_rows": 0},
         {"name": "합계", "uncalculated_rows": 1},

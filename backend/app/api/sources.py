@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from typing import Annotated
 from urllib.parse import unquote
 
@@ -88,11 +89,6 @@ def make_preview(sheet: Sheet, header_row: int | None) -> Preview:
         warnings=[],
         problem=None,
     )
-    if count := sum(len(rows) for rows in sheet.uncalculated.values()):
-        preview.warnings.append(
-            f"계산된 값이 없는 수식이 {count:,}개 있습니다. 이 열을 비교에 쓰려면 "
-            "엑셀에서 열어 저장한 뒤 다시 올려 주세요."
-        )
     try:
         table = build_table(sheet, header_row)
     except ReadError as error:
@@ -103,7 +99,18 @@ def make_preview(sheet: Sheet, header_row: int | None) -> Preview:
         ColumnInfo(name=name, uncalculated_rows=len(table.uncalculated.get(name, ())))
         for name in table.columns
     ]
+    if table.uncalculated:
+        count = sum(len(rows) for rows in table.uncalculated.values())
+        preview.warnings.append(
+            f"계산된 값이 없는 수식이 {count:,}개 있습니다({_join_names(table.uncalculated)}). "
+            "이 열을 비교에 쓰려면 엑셀에서 열어 저장한 뒤 다시 올려 주세요."
+        )
     return preview
+
+
+def _join_names(names: Iterable[str]) -> str:
+    first, *rest = names
+    return f"{first} 외 {len(rest)}개 열" if rest else f"{first} 열"
 
 
 def _empty_preview(sheet: str, error: ReadError) -> Preview:
