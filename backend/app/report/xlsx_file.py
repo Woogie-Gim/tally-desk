@@ -50,8 +50,8 @@ _STYLES = {
     "title": {"bold": True, "font_size": 16},
     "section": {"bold": True, "bg_color": "#E6EEF6"},
     "wrap": {"text_wrap": True},
-    # 오른쪽에 붙는 숫자나 날짜 옆의 글자
-    "indent": {"indent": 1},
+    # 오른쪽에 붙는 숫자나 날짜 옆의 글자. 가로 정렬이 없으면 LibreOffice가 들여쓰기를 무시
+    "indent": {"indent": 1, "align": "left"},
     "summary": {"text_wrap": True, "align": "left"},
     # 사람이 확인해야 하는 건수
     "alert": {

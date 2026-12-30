@@ -232,6 +232,11 @@ def test_샘플의_숫자와_날짜_오른쪽_글자는_들여쓴다(client: Tes
                     if cell.data_type == "s":
                         checked += 1
                         assert cell.alignment.indent == 1, (sheet.title, cell.coordinate)
+        # 가로 정렬이 빠지면 LibreOffice에서 들여쓰기가 보이지 않음. 제목 행도 함께 확인
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.alignment.indent:
+                    assert cell.alignment.horizontal == "left", (sheet.title, cell.coordinate)
     assert checked
 
 
