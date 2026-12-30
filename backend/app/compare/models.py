@@ -12,6 +12,10 @@ class CompareConfigError(ValueError):
     """열 선택이나 허용 범위가 잘못됨. 메시지는 사용자에게 보여줄 수 있음."""
 
 
+class CompareLimitError(ValueError):
+    """설정은 맞지만 계산량이 너무 많음. 메시지는 사용자에게 보여줄 수 있음."""
+
+
 class CompareMode(StrEnum):
     CHANGES = "changes"
     ROSTER = "roster"
