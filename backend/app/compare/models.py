@@ -36,7 +36,7 @@ class IssueCode(StrEnum):
     BLANK_KEY = "blank_key"
     # 같은 기준 값이 한쪽에 여러 번 나옴
     DUPLICATE_KEY = "duplicate_key"
-    # 금액이나 날짜로 해석할 수 없음
+    # 금액이나 날짜로 해석할 수 없음. 합산할 금액이 빈칸인 경우도 포함
     INVALID_VALUE = "invalid_value"
 
 
