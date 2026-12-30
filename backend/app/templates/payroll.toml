@@ -1,0 +1,14 @@
+order = 3
+name = "지난달과 이번 달 급여대장"
+description = "직원별로 지난달과 달라진 급여 항목, 입사자와 퇴사자를 찾습니다."
+mode = "changes"
+left_label = "지난달"
+right_label = "이번 달"
+
+[[keys]]
+names = ["사번", "사원번호", "직원번호"]
+kind = "code"
+
+[[keys]]
+names = ["성명", "이름", "직원명"]
+kind = "text"

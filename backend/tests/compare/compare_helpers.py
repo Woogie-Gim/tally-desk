@@ -1,14 +1,18 @@
 from collections import Counter
+from decimal import Decimal
 
 from app.compare.models import Category, CompareResult
 from app.table import CellValue, Row, Table
 
 
-def table(columns: str, *rows: tuple[CellValue, ...]) -> Table:
-    """첫 데이터 행이 2번 행인 표를 만듦."""
+def table(columns: str, *rows: tuple[CellValue | int, ...]) -> Table:
+    """첫 데이터 행이 2번 행인 표를 만듦. 숫자는 파일을 읽을 때처럼 Decimal로 바꿈."""
     return Table(
         tuple(columns.split()),
-        tuple(Row(number, values) for number, values in enumerate(rows, start=2)),
+        tuple(
+            Row(number, tuple(Decimal(v) if type(v) is int else v for v in values))
+            for number, values in enumerate(rows, start=2)
+        ),
     )
 
 

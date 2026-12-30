@@ -1,0 +1,17 @@
+order = 7
+name = "발주와 분할 입고"
+description = "여러 번 나눠 들어온 수량을 발주별로 더해 발주 수량과 비교합니다."
+mode = "sums"
+left_label = "발주"
+right_label = "입고"
+
+[[keys]]
+names = ["발주번호", "주문번호", "PO번호"]
+kind = "code"
+
+[[keys]]
+names = ["품번", "품목코드", "상품코드", "자재코드"]
+kind = "code"
+
+[amount]
+single = ["발주수량", "입고수량", "수량", "발주금액", "입고금액", "금액"]

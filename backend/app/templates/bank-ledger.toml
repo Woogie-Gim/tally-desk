@@ -1,0 +1,8 @@
+order = 1
+name = "통장과 장부"
+description = "통장 거래 내역과 보통예금 장부를 금액과 날짜로 맞춥니다."
+mode = "amounts"
+left_label = "통장"
+right_label = "장부"
+amount_tolerance = "0"
+day_tolerance = 3

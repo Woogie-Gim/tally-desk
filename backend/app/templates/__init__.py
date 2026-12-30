@@ -1,0 +1,84 @@
+"""설정 파일로 정의한 템플릿. toml 파일을 넣으면 코드 수정 없이 목록에 추가됨."""
+
+import tomllib
+from decimal import Decimal
+from functools import cache
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.compare.models import CompareMode
+from app.normalize import ColumnKind
+
+_DIRECTORY = Path(__file__).parent
+_DEFAULT_FILE = "_default"
+
+
+class _Config(BaseModel):
+    # 오타로 무시되는 설정이 없도록 모르는 항목은 오류로 처리
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class KeyRule(_Config):
+    """기준 열 후보. 위에서부터 양쪽 파일에 모두 있는 첫 번째를 추천."""
+
+    names: tuple[str, ...] = Field(min_length=1)
+    kind: ColumnKind
+
+
+class ValueRule(_Config):
+    """이름이 달라도 짝지을 비교 열."""
+
+    left: tuple[str, ...] = Field(min_length=1)
+    right: tuple[str, ...] = Field(min_length=1)
+    kind: ColumnKind
+
+
+class AmountNames(_Config):
+    single: tuple[str, ...] = ()
+    deposit: tuple[str, ...] = ()
+    withdrawal: tuple[str, ...] = ()
+
+
+class ColumnNames(_Config):
+    date: tuple[str, ...] = ()
+    partner: tuple[str, ...] = ()
+    amount: AmountNames = AmountNames()
+
+
+class Template(ColumnNames):
+    id: str
+    order: int
+    name: str
+    description: str
+    mode: CompareMode
+    left_label: str
+    right_label: str
+    keys: tuple[KeyRule, ...] = ()
+    values: tuple[ValueRule, ...] = ()
+    amount_tolerance: Decimal = Field(default=Decimal(0), ge=0)
+    day_tolerance: int = Field(default=0, ge=0)
+
+
+def _read(path: Path) -> dict:
+    return tomllib.loads(path.read_text(encoding="utf-8"))
+
+
+@cache
+def default_names() -> ColumnNames:
+    return ColumnNames.model_validate(_read(_DIRECTORY / f"{_DEFAULT_FILE}.toml"))
+
+
+@cache
+def all_templates() -> tuple[Template, ...]:
+    """파일 이름이 템플릿 ID."""
+    templates = [
+        Template.model_validate({"id": path.stem, **_read(path)})
+        for path in _DIRECTORY.glob("*.toml")
+        if path.stem != _DEFAULT_FILE
+    ]
+    return tuple(sorted(templates, key=lambda template: template.order))
+
+
+def find_template(template_id: str) -> Template | None:
+    return next((item for item in all_templates() if item.id == template_id), None)

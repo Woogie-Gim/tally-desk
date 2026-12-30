@@ -1,0 +1,18 @@
+order = 4
+name = "재직자 명단과 시스템 계정"
+description = "재직자 명단에 없는 계정을 찾아 퇴사자 계정이 남았는지 확인합니다."
+mode = "roster"
+left_label = "재직자 명단"
+right_label = "시스템 계정"
+
+[[keys]]
+names = ["사번", "사원번호", "직원번호"]
+kind = "code"
+
+[[keys]]
+names = ["이메일", "메일", "이메일주소", "email"]
+kind = "code"
+
+[[keys]]
+names = ["성명", "이름", "직원명", "사용자명"]
+kind = "text"

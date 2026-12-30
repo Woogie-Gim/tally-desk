@@ -18,12 +18,12 @@ _ID_WORDS = ("사업자", "전화", "휴대폰", "핸드폰", "연락처", "계�
 _CODE_WORDS = ("사번", "코드", "번호", "아이디")
 
 
-def _name_key(name: str) -> str:
+def column_name_key(name: str) -> str:
     return "".join(char for char in unify_width(name).casefold() if char.isalnum())
 
 
 def _name_score(left: str, right: str) -> float:
-    a, b = _name_key(left), _name_key(right)
+    a, b = column_name_key(left), column_name_key(right)
     if not a or not b:
         # 기호뿐인 이름은 원래 글자가 같을 때만 짝지음
         return float(left == right)
@@ -77,7 +77,7 @@ def _has_leading_zero(value: CellValue) -> bool:
 
 def suggest_kind(name: str, values: Sequence[CellValue]) -> ColumnKind:
     """이름으로 번호와 코드를 먼저 가려내고, 날짜와 금액은 값까지 확인."""
-    key = _name_key(name)
+    key = column_name_key(name)
     if any(word in key for word in _ID_WORDS):
         return ColumnKind.ID_NUMBER
     if any(word in key for word in _CODE_WORDS):
