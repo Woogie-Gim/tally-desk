@@ -6,7 +6,7 @@
 
 ## 현재 단계
 
-3-2단계 완료. 다음은 4단계 엑셀과 CSV 저장, 체험하기(사용자 확인 후 시작).
+4단계 완료. 다음은 5단계 Dockerfile, GitHub Actions, 배포 호출(사용자 확인 후 시작).
 
 ## 작업 규칙
 
@@ -27,6 +27,7 @@
 - 실행: `uv run uvicorn app.main:app --reload --port 8000`
 - 테스트: `uv run pytest`
 - 린트: `uv run ruff check .`, `uv run ruff format --check .`
+- 샘플 다시 만들기: `uv run python -m scripts.make_samples`
 
 프론트엔드(`frontend/`에서 실행)
 
