@@ -1,7 +1,11 @@
 import type {
+  Detail,
   ErrorBody,
+  ItemPage,
+  ItemQuery,
   Mode,
   Preview,
+  PreviousSettings,
   ResultInfo,
   Settings,
   SourceInfo,
@@ -99,11 +103,17 @@ export function fetchPreview(
   headerRow: number | null,
   signal?: AbortSignal,
 ): Promise<Preview> {
-  return post(`/sources/${sourceId}/preview`, { sheet, header_row: headerRow }, signal)
+  return post('/sources/preview', { source_id: sourceId, sheet, header_row: headerRow }, signal)
 }
 
 export function suggestSettings(
-  body: { left: TableRef; right: TableRef; mode: Mode; template_id: string | null },
+  body: {
+    left: TableRef
+    right: TableRef
+    mode: Mode
+    template_id: string | null
+    previous?: PreviousSettings
+  },
   signal?: AbortSignal,
 ): Promise<Settings> {
   return post('/settings/suggest', body, signal)
@@ -116,7 +126,33 @@ export function runCompare(
   return post('/results', body, signal)
 }
 
+export function fetchItems(
+  resultId: string,
+  query: ItemQuery,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<ItemPage> {
+  return post('/results/items', { result_id: resultId, query, offset, limit }, signal)
+}
+
+export function fetchDetail(
+  resultId: string,
+  issues: boolean,
+  index: number,
+  offset: number,
+  signal?: AbortSignal,
+): Promise<Detail> {
+  return post('/results/detail', { result_id: resultId, issues, index, offset }, signal)
+}
+
+export function isExpired(error: ApiError | null): boolean {
+  return error?.code === 'expired' || error?.code === 'not_found'
+}
+
 /** 더 쓰지 않는 자료를 서버에서 바로 지움. 실패해도 30분 뒤 지워지므로 알리지 않음 */
 export function discard(kind: 'sources' | 'results', id: string): void {
-  request(`/${kind}/${id}`, { method: 'DELETE' }).catch(() => undefined)
+  // ID가 접속 로그에 남지 않도록 주소가 아닌 본문으로 보냄
+  const body = kind === 'sources' ? { source_id: id } : { result_id: id }
+  post(`/${kind}/discard`, body).catch(() => undefined)
 }

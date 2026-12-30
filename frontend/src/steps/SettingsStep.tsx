@@ -62,6 +62,23 @@ export function SettingsStep({ draft, columns, labels, onChange }: Props) {
           onChange={(values) => onChange({ ...draft, values })}
         />
       )}
+      {mode === 'changes' && draft.values.some((pair) => pair.kind === 'amount') && (
+        <section className="panel" aria-label="인상률">
+          <label className="choice">
+            <input
+              type="checkbox"
+              checked={draft.change_rate}
+              onChange={(event) => onChange({ ...draft, change_rate: event.target.checked })}
+            />
+            <span>
+              인상률 표시
+              <span className="hint">
+                바뀐 금액이 이전 값에서 몇 퍼센트 오르거나 내렸는지 함께 보여줍니다
+              </span>
+            </span>
+          </label>
+        </section>
+      )}
       {usesAmount && (
         <section className="panel" aria-label="금액 열">
           <h3>금액 열</h3>

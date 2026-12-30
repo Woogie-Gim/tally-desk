@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { fetchPreview, toApiError, type ApiError } from '../api/client'
+import { fetchPreview, isExpired, toApiError, type ApiError } from '../api/client'
 import type { Preview, SourceInfo } from '../api/types'
 import { Busy } from './Busy'
 import { ErrorNotice } from './ErrorNotice'
@@ -52,7 +52,7 @@ export function PreviewPanel({ label, source, onBusy, onChange, onExpired }: Pro
     }
   }
 
-  const expired = error?.code === 'expired' || error?.code === 'not_found'
+  const expired = isExpired(error)
   return (
     <section className="panel" aria-label={`${label} 미리보기`}>
       <h3>
@@ -84,6 +84,13 @@ export function PreviewPanel({ label, source, onBusy, onChange, onExpired }: Pro
           />
         </label>
       </div>
+      {source.origin === 'google_sheet' && (
+        <p className="notice notice-warning">
+          <strong>구글시트 안내:</strong> 시트 화면에 보이는 값으로 불러옵니다. 반올림해 표시한
+          금액은 원래 값과 다를 수 있으니, 정확한 비교가 필요하면 표시 자릿수를 늘리거나 xlsx로
+          내려받아 올려 주세요.
+        </p>
+      )}
       {preview.guessed_header_row !== null && (
         <p className="hint">
           {preview.header_row === preview.guessed_header_row

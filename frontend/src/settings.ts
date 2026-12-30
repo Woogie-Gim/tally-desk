@@ -1,4 +1,4 @@
-import type { Settings } from './api/types'
+import type { AmountSource, ColumnPair, Settings } from './api/types'
 
 /** 입력 중인 숫자는 글자 그대로 들고 있다가 실행할 때 바꿈 */
 export interface Draft extends Omit<Settings, 'day_tolerance'> {
@@ -49,5 +49,21 @@ export function toSettings(draft: Draft): Settings | string {
     ...draft,
     amount_tolerance: draft.amount_tolerance.trim(),
     day_tolerance: Number(draft.day_tolerance),
+  }
+}
+
+/** 아직 다 고르지 않은 칸을 빼고 서버에 보낼 수 있는 모양으로 바꿈 */
+export function toPrevious(draft: Draft): Settings {
+  // 한쪽만 고른 짝은 보내서 빈 쪽을 추천받음
+  const started = (pair: ColumnPair) => pair.left !== '' || pair.right !== ''
+  const amount = (source: AmountSource | null) =>
+    source && !Object.values(source).includes('') ? source : null
+  return {
+    ...draft,
+    keys: draft.keys.filter(started),
+    values: draft.values.filter(started),
+    amount: { left: amount(draft.amount.left), right: amount(draft.amount.right) },
+    amount_tolerance: isAmount(draft.amount_tolerance) ? draft.amount_tolerance.trim() : '0',
+    day_tolerance: isDays(draft.day_tolerance) ? Number(draft.day_tolerance) : 0,
   }
 }

@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, test, vi } from 'vitest'
-import type { Preview, ResultInfo, Settings, SourceInfo } from './api/types'
+import type { ItemPage, Preview, Settings, SourceInfo } from './api/types'
 import { App } from './App'
+import { makeResult } from './test/results'
 
 const TEMPLATES = [
   {
@@ -34,6 +35,7 @@ function preview(columns: string[], change: Partial<Preview> = {}): Preview {
 function source(id: string, columns: string[], change: Partial<Preview> = {}): SourceInfo {
   return {
     id,
+    origin: 'file',
     label: `${id}.xlsx`,
     format: 'xlsx',
     sheets: ['1월', '2월'],
@@ -63,23 +65,16 @@ const SETTINGS: Settings = {
   },
   amount_tolerance: '0',
   day_tolerance: 3,
+  change_rate: false,
 }
 
-const RESULT: ResultInfo = {
-  id: 'r1',
+const RESULT = makeResult({
   mode: 'amounts',
-  summary: {
-    total: 1204,
-    counts: { match: 1200, changed: 0, left_only: 1, right_only: 2, review: 1 },
-    issue_rows: 5,
-    left_rows: 1210,
-    right_rows: 1205,
-    partner_mismatches: 7,
-  },
-  left_columns: [],
-  right_columns: [],
-  expires_in: 1800,
-}
+  counts: { match: 1200, left_only: 1, right_only: 2, review: 1 },
+  issue_rows: 5,
+  issues: 4,
+  partner_mismatches: 7,
+})
 
 const failure = (code: string, status = 422) =>
   Response.json({ error: { code, message: `${code} 원인`, solution: `${code} 해결` } }, { status })
@@ -99,12 +94,14 @@ beforeEach(() => {
     'POST /api/sources/file': () => Response.json(uploads.shift()),
     'POST /api/settings/suggest': () => Response.json(SETTINGS),
     'POST /api/results': () => Response.json(RESULT),
+    'POST /api/results/items': () => Response.json({ total: 0, items: [] } satisfies ItemPage),
+    'POST /api/results/discard': () => new Response(null, { status: 204 }),
+    'POST /api/sources/discard': () => new Response(null, { status: 204 }),
   }
   vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
     const method = init.method ?? 'GET'
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body
     calls.push({ path, method, body })
-    if (method === 'DELETE') return new Response(null, { status: 204 })
     const answer = answers[`${method} ${path}`]
     if (!answer) throw new Error(`준비하지 않은 요청 ${method} ${path}`)
     return answer(body, init)
@@ -150,16 +147,15 @@ test('템플릿을 골라 파일을 올리고 제안된 설정으로 비교해 �
   click('비교 실행')
 
   const counts = within(await screen.findByLabelText('분류별 건수'))
-  expect(counts.getAllByRole('definition').map((node) => node.textContent)).toEqual([
-    '1,204건',
-    '1,200건',
-    '1건',
-    '2건',
-    '1건',
+  expect(counts.getAllByRole('button').map((node) => node.textContent)).toEqual([
+    '전체1,204건',
+    '= 일치1,200건',
+    '◀ 통장에만 있음1건',
+    '▶ 장부에만 있음2건',
+    '? 확인 필요1건',
   ])
-  expect(counts.getByText('통장에만 있음')).toBeInTheDocument()
-  expect(screen.getByText(/데이터 문제 5행/)).toBeInTheDocument()
-  expect(screen.getByText(/거래처명 다름 7건/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /데이터 문제 5행/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /거래처명 다름 7건/ })).toBeInTheDocument()
   expect(screen.getByText(/통장 1,210행/)).toBeInTheDocument()
   expect(sent('/api/settings/suggest')).toEqual([
     {
@@ -229,7 +225,7 @@ test('너무 큰 파일, 다른 형식, 여러 파일은 보내기 전에 알린
 
 test('시트와 헤더 행을 바꾸면 미리보기를 다시 받는다', async () => {
   const requests: unknown[] = []
-  answers['POST /api/sources/left/preview'] = (body) => {
+  answers['POST /api/sources/preview'] = (body) => {
     requests.push(body)
     const { sheet, header_row } = body as { sheet: string; header_row: number | null }
     return Response.json(preview(['일자', '입금'], { sheet, header_row: header_row ?? 1 }))
@@ -243,13 +239,13 @@ test('시트와 헤더 행을 바꾸면 미리보기를 다시 받는다', async
 
   await waitFor(() => expect(panel.getByLabelText('헤더 행 번호')).toHaveValue(2))
   expect(requests).toEqual([
-    { sheet: '2월', header_row: null },
-    { sheet: '2월', header_row: 2 },
+    { source_id: 'left', sheet: '2월', header_row: null },
+    { source_id: 'left', sheet: '2월', header_row: 2 },
   ])
 })
 
 test('비교할 수 없는 시트면 이유를 보여주고 다음으로 넘어가지 못한다', async () => {
-  answers['POST /api/sources/left/preview'] = () =>
+  answers['POST /api/sources/preview'] = () =>
     Response.json(
       preview([], {
         problem: { code: 'no_data_rows', message: '데이터가 없습니다.', solution: '바꿔 주세요.' },
@@ -328,15 +324,9 @@ test('제안된 열 짝을 고치고 더하고 지울 수 있다', async () => {
   })
 })
 
-test('고친 설정은 단계를 오가도 남고 헤더를 바꾸면 다시 제안받는다', async () => {
-  answers['POST /api/sources/left/preview'] = () =>
+async function changeHeader() {
+  answers['POST /api/sources/preview'] = () =>
     Response.json(preview(['일자', '입금', '출금'], { header_row: 2 }))
-  await goToSettings()
-  fireEvent.change(screen.getByLabelText('날짜 허용 일수'), { target: { value: '9' } })
-
-  click('이전')
-  next()
-  expect(screen.getByLabelText('날짜 허용 일수')).toHaveValue('9')
   click('이전')
   fireEvent.click(
     within(screen.getByRole('region', { name: '통장 미리보기' })).getByRole('button', {
@@ -345,9 +335,63 @@ test('고친 설정은 단계를 오가도 남고 헤더를 바꾸면 다시 제
   )
   await waitFor(() => expect(screen.getByRole('button', { name: '다음' })).toBeEnabled())
   next()
+}
 
-  expect(await screen.findByLabelText('날짜 허용 일수')).toHaveValue('3')
-  expect(sent('/api/settings/suggest')).toHaveLength(2)
+test('고친 설정은 단계를 오가도 남고 헤더를 바꾸면 이전 설정을 보내 이어 쓴다', async () => {
+  await goToSettings()
+  fireEvent.change(screen.getByLabelText('날짜 허용 일수'), { target: { value: '9' } })
+  fireEvent.change(screen.getByLabelText('장부 금액 열'), { target: { value: '일자' } })
+
+  click('이전')
+  next()
+  expect(screen.getByLabelText('날짜 허용 일수')).toHaveValue('9')
+  await changeHeader()
+
+  expect(await screen.findByLabelText('날짜 허용 일수')).toHaveValue('9')
+  const requests = sent('/api/settings/suggest')
+  expect(requests).toHaveLength(2)
+  expect(requests[0]).not.toHaveProperty('previous')
+  expect(requests[1]).toMatchObject({
+    left: { header_row: 2 },
+    previous: {
+      settings: { day_tolerance: 9, amount: { right: { type: 'single', column: '일자' } } },
+      left_columns: ['일자', '입금', '출금', '금액'],
+      right_columns: ['일자', '금액'],
+    },
+  })
+})
+
+test('다 고르지 않은 설정이 있어도 헤더를 바꿀 수 있고 적던 값은 남는다', async () => {
+  await goToSettings()
+  fireEvent.change(screen.getByLabelText('날짜 허용 일수'), { target: { value: '-1' } })
+  fireEvent.click(
+    within(screen.getByRole('group', { name: '통장 금액' })).getByLabelText('금액 한 열'),
+  )
+  await changeHeader()
+
+  expect(await screen.findByLabelText('날짜 허용 일수')).toHaveValue('-1')
+  expect(sent('/api/settings/suggest')[1]).toMatchObject({
+    previous: { settings: { day_tolerance: 0, amount: { left: null } } },
+  })
+})
+
+test('구글시트로 불러오면 반올림 안내를 미리보기에 보여준다', async () => {
+  answers['POST /api/sources/google-sheet'] = () =>
+    Response.json({ ...source('left', ['일자', '금액']), origin: 'google_sheet' })
+  await goToFiles()
+  const panel = within(screen.getByRole('region', { name: '통장' }))
+  fireEvent.change(panel.getByLabelText('또는 구글시트 주소'), { target: { value: '주소' } })
+  fireEvent.click(panel.getByRole('button', { name: '불러오기' }))
+  await screen.findByText(/읽기 완료: left/)
+  answers['POST /api/sources/file'] = () => Response.json(source('right', ['일자', '금액']))
+  choose('장부', file())
+  await screen.findByText(/읽기 완료: right/)
+  next()
+
+  const google = within(screen.getByRole('region', { name: '통장 미리보기' }))
+  const excel = within(screen.getByRole('region', { name: '장부 미리보기' }))
+  expect(google.getByText(/원래 값과 다를 수 있으니/)).toBeInTheDocument()
+  expect(excel.queryByText(/원래 값과 다를 수 있으니/)).not.toBeInTheDocument()
 })
 
 test('보관 시간이 지나면 파일을 다시 올리도록 안내한다', async () => {
@@ -369,11 +413,10 @@ test('다시 시작하면 서버에 둔 파일과 결과를 지운다', async ()
 
   click('처음부터 다시 시작')
 
-  expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual([
-    '/api/results/r1',
-    '/api/sources/left',
-    '/api/sources/right',
-  ])
+  // ID가 접속 로그에 남지 않도록 주소가 아닌 본문으로 보냄
+  expect(sent('/api/results/discard')).toEqual([{ result_id: 'r1' }])
+  expect(sent('/api/sources/discard')).toEqual([{ source_id: 'left' }, { source_id: 'right' }])
+  expect(calls.filter(({ path }) => /r1|left|right/.test(path))).toEqual([])
   expect(await screen.findByRole('button', { name: /통장과 장부/ })).toBeInTheDocument()
 })
 

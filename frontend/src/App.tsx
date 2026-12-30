@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { discard, runCompare, suggestSettings, toApiError, type ApiError } from './api/client'
+import {
+  discard,
+  isExpired,
+  runCompare,
+  suggestSettings,
+  toApiError,
+  type ApiError,
+} from './api/client'
 import type { ResultInfo, Side, SourceInfo, TableRef } from './api/types'
 import { Busy } from './components/Busy'
 import { ErrorNotice } from './components/ErrorNotice'
 import { FilePicker } from './components/FilePicker'
 import { PreviewPanel } from './components/PreviewPanel'
-import { toDraft, toSettings, type Draft } from './settings'
+import { sourceNames } from './labels'
+import { ResultStep } from './result/ResultStep'
+import { toDraft, toPrevious, toSettings, type Draft } from './settings'
 import { MethodStep, type Method } from './steps/MethodStep'
-import { ResultStep } from './steps/ResultStep'
 import { SettingsStep } from './steps/SettingsStep'
 
 const STEPS = ['비교 방식', '파일 올리기', '미리보기', '열 설정', '결과'] as const
@@ -19,12 +27,23 @@ function tableRef({ id, preview }: SourceInfo): TableRef {
   return { source_id: id, sheet: preview.sheet, header_row: preview.header_row }
 }
 
+/** 추천받은 설정과 그때의 조건. 시트나 헤더를 바꾸면 이어 쓸지 판단하는 데 씀 */
+interface Suggested {
+  key: string
+  // 방식과 파일이 같을 때만 설정을 이어 씀
+  scope: string
+  columns: Record<Side, string[]>
+  draft: Draft
+}
+
+const columnNames = (source: SourceInfo) => source.preview.columns.map(({ name }) => name)
+
 export function App() {
   const [step, setStep] = useState(0)
   const [method, setMethod] = useState<Method | null>(null)
   const [sources, setSources] = useState<Sources>({ left: null, right: null })
   const [previewBusy, setPreviewBusy] = useState({ left: false, right: false })
-  const [suggested, setSuggested] = useState<{ key: string; draft: Draft } | null>(null)
+  const [suggested, setSuggested] = useState<Suggested | null>(null)
   const [result, setResult] = useState<ResultInfo | null>(null)
   const [comparing, setComparing] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
@@ -38,7 +57,7 @@ export function App() {
     right?.preview.problem === null &&
     !previewBusy.left &&
     !previewBusy.right
-  // 방식, 파일, 시트, 헤더 중 하나라도 바뀌면 열 설정을 다시 제안받음
+  // 방식, 파일, 시트, 헤더 중 하나라도 바뀌면 열 설정을 새로 맞춤
   const request =
     method && left && right
       ? {
@@ -49,6 +68,7 @@ export function App() {
         }
       : null
   const requestKey = request && JSON.stringify(request)
+  const scope = JSON.stringify([method?.mode, method?.templateId, left?.id, right?.id])
   const draft = suggested && suggested.key === requestKey ? suggested.draft : null
   const settings = draft && toSettings(draft)
   const reachable = [
@@ -78,15 +98,31 @@ export function App() {
 
   const needsSuggestion = step === 3 && draft === null
   useEffect(() => {
-    if (!needsSuggestion || !requestKey) return
+    if (!needsSuggestion || !requestKey || !left || !right) return
     const controller = new AbortController()
-    suggestSettings(JSON.parse(requestKey), controller.signal)
-      .then((loaded) => setSuggested({ key: requestKey, draft: toDraft(loaded) }))
+    // 시트나 헤더만 바뀌었으면 이름이 같은 열의 설정을 유지
+    const kept = suggested?.scope === scope ? suggested : null
+    const previous = kept && {
+      settings: toPrevious(kept.draft),
+      left_columns: kept.columns.left,
+      right_columns: kept.columns.right,
+    }
+    const columns = { left: columnNames(left), right: columnNames(right) }
+    suggestSettings({ ...JSON.parse(requestKey), ...(previous && { previous }) }, controller.signal)
+      .then((loaded) => {
+        const draft = toDraft(loaded)
+        // 입력하던 허용 범위는 잘못된 값이라도 그대로 보여줌
+        if (kept) {
+          draft.amount_tolerance = kept.draft.amount_tolerance
+          draft.day_tolerance = kept.draft.day_tolerance
+        }
+        setSuggested({ key: requestKey, scope, columns, draft })
+      })
       .catch((caught) => {
         if (!controller.signal.aborted) setError(toApiError(caught))
       })
     return () => controller.abort()
-  }, [needsSuggestion, requestKey, attempt])
+  }, [needsSuggestion, requestKey, scope, left, right, suggested, attempt])
 
   function clearResult() {
     if (result) discard('results', result.id)
@@ -148,7 +184,7 @@ export function App() {
   }
 
   const labels = method?.labels ?? { left: '왼쪽 파일', right: '오른쪽 파일' }
-  const expired = error?.code === 'expired' || error?.code === 'not_found'
+  const expired = isExpired(error)
   return (
     <>
       <header className="app-header">
@@ -165,7 +201,9 @@ export function App() {
       <main>
         <p className="notice notice-warning">
           <strong>실제 개인정보를 올리지 마세요.</strong> 데모 서비스이므로 가상 데이터만 사용해
-          주세요. 올린 파일과 결과는 서버 메모리에만 두고 각각 30분 뒤 삭제합니다.
+          주세요. 파일은 서버 메모리에만 두고 올린 때부터 30분 뒤 삭제합니다. 비교 결과에는 파일의
+          값이 들어 있으며 비교한 때부터 30분 뒤 삭제하므로, 파일의 값은 올린 뒤 최대 1시간쯤 남을
+          수 있습니다. 처음부터 다시 시작을 누르면 바로 삭제합니다.
         </p>
         <nav aria-label="진행 단계">
           <ol className="steps">
@@ -229,7 +267,7 @@ export function App() {
         {step === 3 && left && right && (
           <>
             {!draft && !error && <Busy>알맞은 열을 찾는 중</Busy>}
-            {draft && requestKey && (
+            {draft && (
               <fieldset className="plain" disabled={comparing}>
                 <SettingsStep
                   draft={draft}
@@ -237,14 +275,22 @@ export function App() {
                   labels={labels}
                   onChange={(next) => {
                     clearResult()
-                    setSuggested({ key: requestKey, draft: next })
+                    if (suggested) setSuggested({ ...suggested, draft: next })
                   }}
                 />
               </fieldset>
             )}
           </>
         )}
-        {step === 4 && result && <ResultStep result={result} labels={labels} />}
+        {step === 4 && result && left && right && (
+          <ResultStep
+            key={result.id}
+            result={result}
+            names={method?.templateId ? labels : sourceNames(left, right)}
+            onCompareAgain={() => go(3)}
+            onUploadAgain={uploadAgain}
+          />
+        )}
 
         {error && (
           <ErrorNotice error={error}>

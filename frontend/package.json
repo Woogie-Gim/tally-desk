@@ -15,6 +15,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.15.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
