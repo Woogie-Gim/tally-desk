@@ -175,3 +175,17 @@ def test_규칙을_꺼도_통일이_필요_없는_금액과_날짜는_계산할_
     assert normalize_value("2026-01-05", DATE, off) == JAN_5
     assert normalize_value(dt.datetime(2026, 1, 5), DATE, off) == JAN_5
     assert normalize_value(Decimal(46027), DATE, off) == "46027"
+
+
+@pytest.mark.parametrize("value", ["-", " - ", "－", "–"])
+def test_줄표만_적힌_금액은_규칙을_켰을_때만_0이다(value: str) -> None:
+    assert normalize_value(value, AMOUNT) != Decimal(0)
+    assert normalize_value(value, AMOUNT, NormalizeRules(dash_zero=True)) == Decimal(0)
+
+
+def test_줄표_규칙은_다른_금액과_다른_열_종류에_영향이_없다() -> None:
+    on = NormalizeRules(dash_zero=True)
+
+    assert normalize_value("-1,000", AMOUNT, on) == Decimal(-1000)
+    assert normalize_value("", AMOUNT, on) is None
+    assert normalize_value("-", TEXT, on) == "-"

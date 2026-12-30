@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from app.compare.models import ColumnPair, CompareConfigError, DataIssue, IssueCode
@@ -8,15 +8,28 @@ from app.table import Table
 type Key = tuple[NormalValue, ...]
 
 
-def check_columns(left: Table, right: Table, pairs: Sequence[ColumnPair]) -> None:
-    for pair in pairs:
-        if pair.left not in left.columns or pair.right not in right.columns:
-            raise CompareConfigError("선택한 열을 파일에서 찾을 수 없습니다.")
+def check_columns(table: Table, names: Iterable[str]) -> None:
+    """비교에 쓸 열이 있고 값을 믿을 수 있는지 확인."""
+    for name in names:
+        if name not in table.columns:
+            raise CompareConfigError(
+                "선택한 열을 파일에서 찾을 수 없습니다.", "열 설정에서 열을 다시 골라 주세요."
+            )
+        if rows := table.uncalculated.get(name):
+            raise CompareConfigError(
+                f"비교에 쓰는 {name} 열의 {rows[0]}행에 계산된 값이 없는 수식이 있습니다.",
+                "엑셀에서 파일을 열어 저장한 뒤 다시 올리거나 이 열을 비교에서 빼 주세요.",
+            )
+
+
+def check_pairs(left: Table, right: Table, pairs: Sequence[ColumnPair]) -> None:
+    check_columns(left, (pair.left for pair in pairs))
+    check_columns(right, (pair.right for pair in pairs))
 
 
 def check_key_pairs(pairs: Sequence[ColumnPair]) -> None:
     if not pairs:
-        raise CompareConfigError("기준 열을 하나 이상 선택해 주세요.")
+        raise CompareConfigError("기준 열이 없습니다.", "기준 열을 하나 이상 골라 주세요.")
 
 
 def normalize_column(
@@ -48,7 +61,7 @@ def group_by_key(
 ) -> KeyGroups:
     """기준 값이 같은 행을 묶음. 하나라도 비어 있는 행은 데이터 문제로 분리."""
     check_key_pairs(pairs)
-    check_columns(left, right, pairs)
+    check_pairs(left, right, pairs)
     result = KeyGroups()
     for table, side, groups in ((left, "left", result.left), (right, "right", result.right)):
         columns = [normalize_column(table, getattr(pair, side), pair.kind, rules) for pair in pairs]

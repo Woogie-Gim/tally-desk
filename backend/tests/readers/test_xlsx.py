@@ -200,12 +200,19 @@ def test_압축을_풀면_너무_큰_파일을_거부한다(monkeypatch: pytest.
     assert error_code("a.xlsx", make_xlsx(["가"])) == ReadErrorCode.UNCOMPRESSED_TOO_LARGE
 
 
-def test_계산된_값이_없는_수식은_빈칸으로_넘기지_않고_알려준다() -> None:
-    with pytest.raises(ReadError) as error:
-        read_sheet("a.xlsx", make_xlsx(["금액"], ["=1+2"]))
+def test_계산된_값이_없는_수식은_위치를_남기고_계속_읽는다() -> None:
+    data = make_xlsx(["사번", "금액", "합계"], ["1", 5, "=B2"], ["2", 6, "=B3"])
 
-    assert error.value.code == ReadErrorCode.FORMULA_NOT_CALCULATED
-    assert "A2" in error.value.message
+    sheet = read_sheet("a.xlsx", data)
+
+    assert sheet.uncalculated == {2: (2, 3)}
+    assert build_table(sheet).uncalculated == {"합계": (2, 3)}
+    # 헤더로 쓴 행과 그 위의 수식은 데이터에 영향이 없음
+    assert build_table(sheet, header_row=2).uncalculated == {"열 C": (3,)}
+
+
+def test_모든_값이_계산되지_않은_수식이면_빈_시트가_아니라_수식_오류로_알려준다() -> None:
+    assert error_code("a.xlsx", make_xlsx(["=1+2"])) == ReadErrorCode.FORMULA_NOT_CALCULATED
 
 
 def test_시트_크기_정보가_잘못돼도_모든_셀을_읽는다() -> None:

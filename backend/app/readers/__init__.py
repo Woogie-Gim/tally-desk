@@ -35,27 +35,35 @@ class FileInfo:
 def _check_format(filename: str, data: bytes) -> str:
     """확장자와 실제 내용을 함께 확인해 xlsx 또는 csv를 반환."""
     if len(data) > limits.MAX_FILE_BYTES:
-        raise ReadError(ReadErrorCode.FILE_TOO_LARGE, "파일은 10MB까지 올릴 수 있습니다.")
+        raise ReadError(
+            ReadErrorCode.FILE_TOO_LARGE,
+            "파일이 10MB를 넘습니다.",
+            "필요한 시트나 기간만 남겨 다시 저장해 주세요.",
+        )
     extension = PurePath(filename).suffix.lower()
     if extension not in (".xlsx", ".csv"):
         raise ReadError(
             ReadErrorCode.UNSUPPORTED_FORMAT,
-            "xlsx와 csv 파일만 지원합니다. 다른 형식은 엑셀에서 xlsx로 저장해 주세요.",
+            "xlsx와 csv가 아닌 파일입니다.",
+            "엑셀에서 xlsx 형식으로 저장한 뒤 올려 주세요.",
         )
     if data.startswith(_OLE_MAGIC):
         if _ENCRYPTED_STREAM in data:
             raise ReadError(
                 ReadErrorCode.ENCRYPTED_FILE,
-                "암호가 걸린 파일입니다. 엑셀에서 암호를 해제한 뒤 다시 올려 주세요.",
+                "암호가 걸린 파일입니다.",
+                "엑셀에서 암호를 해제하고 저장한 뒤 다시 올려 주세요.",
             )
         raise ReadError(
             ReadErrorCode.FORMAT_MISMATCH,
-            "예전 엑셀(xls) 형식의 파일입니다. 엑셀에서 xlsx로 저장해 주세요.",
+            "예전 엑셀(xls) 형식의 파일입니다.",
+            "엑셀에서 xlsx 형식으로 저장한 뒤 올려 주세요.",
         )
     if extension == ".csv" and data.startswith(_ZIP_MAGIC):
         raise ReadError(
             ReadErrorCode.FORMAT_MISMATCH,
-            "확장자는 csv지만 실제 내용은 csv가 아닙니다. 파일 형식을 확인해 주세요.",
+            "확장자는 csv지만 실제 내용은 csv가 아닙니다.",
+            "엑셀 파일이면 확장자를 xlsx로 바꿔 올려 주세요.",
         )
     return extension.removeprefix(".")
 

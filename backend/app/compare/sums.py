@@ -5,11 +5,12 @@ from decimal import Decimal
 
 import pandas as pd
 
-from app.compare.keys import Key, check_columns, group_by_key, normalize_column
+from app.compare.amount_source import read_amounts
+from app.compare.keys import group_by_key
 from app.compare.models import (
+    AmountPair,
     Category,
     ColumnPair,
-    CompareConfigError,
     CompareMode,
     CompareResult,
     DataIssue,
@@ -17,7 +18,7 @@ from app.compare.models import (
     ResultItem,
     row_order,
 )
-from app.normalize import DEFAULT_RULES, ColumnKind, NormalizeRules, NormalValue
+from app.normalize import DEFAULT_RULES, NormalizeRules
 from app.table import Table
 
 
@@ -25,13 +26,11 @@ def compare_sums(
     left: Table,
     right: Table,
     key_pairs: Sequence[ColumnPair],
-    amount_pair: ColumnPair,
+    amount_pair: AmountPair,
     rules: NormalizeRules = DEFAULT_RULES,
 ) -> CompareResult:
     """한 키에 여러 행이 있는 것이 정상이므로 중복을 데이터 문제로 보지 않음."""
-    if amount_pair.kind is not ColumnKind.AMOUNT:
-        raise CompareConfigError("합산할 열의 종류를 금액으로 선택해 주세요.")
-    check_columns(left, right, [amount_pair])
+    amounts_by_side = read_amounts(left, right, amount_pair, rules)
     groups = group_by_key(left, right, key_pairs, rules)
     issues = groups.issues
 
@@ -40,23 +39,21 @@ def compare_sums(
     # 더하지 못한 행이 있어 합계를 믿을 수 없는 묶음
     incomplete: set[int] = set()
     frames = []
-    for table, side, rows_by_key in (
-        (left, "left", groups.left),
-        (right, "right", groups.right),
+    for side, rows_by_key, amounts in zip(
+        ("left", "right"), (groups.left, groups.right), amounts_by_side, strict=True
     ):
-        amounts = normalize_column(table, getattr(amount_pair, side), ColumnKind.AMOUNT, rules)
-        valid = _valid_rows(rows_by_key, key_ids, amounts)
-        frames.append(_sum_by_key(valid, side))
-        added = {row for _, row, _ in valid}
+        valid = []
         for key, rows in rows_by_key.items():
             for row in rows:
-                if row not in added:
-                    incomplete.add(key_ids[key])
-                    issues.append(
-                        DataIssue(
-                            IssueCode.INVALID_VALUE, (amount_pair,), **{f"{side}_rows": (row,)}
-                        )
-                    )
+                amount = amounts[row]
+                if isinstance(amount, Decimal):
+                    valid.append((key_ids[key], row, amount))
+                    continue
+                incomplete.add(key_ids[key])
+                # 합산 금액은 기준 값이 아니므로 빈칸도 해석 불가로 분류
+                code = IssueCode.INVALID_VALUE if amount is IssueCode.BLANK_KEY else amount
+                issues.append(DataIssue(code, (amount_pair,), **{f"{side}_rows": (row,)}))
+        frames.append(_sum_by_key(valid, side))
 
     items = [
         _to_item(key_id in incomplete, *values)
@@ -67,17 +64,6 @@ def compare_sums(
         tuple(sorted(items, key=row_order)),
         tuple(sorted(issues, key=row_order)),
     )
-
-
-def _valid_rows(
-    rows_by_key: dict[Key, list[int]], key_ids: dict[Key, int], amounts: list[NormalValue]
-) -> list[tuple[int, int, Decimal]]:
-    return [
-        (key_ids[key], row, amount)
-        for key, rows in rows_by_key.items()
-        for row in rows
-        if isinstance(amount := amounts[row], Decimal)
-    ]
 
 
 def _sum_by_key(rows: list[tuple[int, int, Decimal]], side: str) -> pd.DataFrame:

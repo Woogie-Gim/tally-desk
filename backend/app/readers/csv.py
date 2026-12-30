@@ -20,7 +20,8 @@ def _decode(data: bytes) -> str:
             return text
     raise ReadError(
         ReadErrorCode.UNKNOWN_ENCODING,
-        "글자 인코딩을 알 수 없습니다. UTF-8 또는 CP949(ANSI) csv로 다시 저장해 주세요.",
+        "csv의 글자 인코딩을 알 수 없습니다.",
+        "엑셀에서 CSV UTF-8 형식으로 다시 저장해 주세요.",
     )
 
 
@@ -40,5 +41,6 @@ def read_csv(data: bytes) -> Sheet:
     except csv.Error:
         raise ReadError(
             ReadErrorCode.CORRUPT_FILE,
-            "csv 형식이 올바르지 않습니다. 따옴표가 제대로 닫혔는지 확인해 주세요.",
+            "csv 형식이 올바르지 않습니다.",
+            "따옴표가 제대로 닫혔는지 확인하거나 엑셀에서 다시 저장해 주세요.",
         ) from None

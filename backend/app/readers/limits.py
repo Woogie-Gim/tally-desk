@@ -12,7 +12,9 @@ HEADER_SCAN_ROWS = 20
 
 def too_many_rows() -> ReadError:
     return ReadError(
-        ReadErrorCode.TOO_MANY_ROWS, f"데이터는 {MAX_DATA_ROWS:,}행까지 비교할 수 있습니다."
+        ReadErrorCode.TOO_MANY_ROWS,
+        f"데이터가 {MAX_DATA_ROWS:,}행을 넘습니다.",
+        "필요한 기간이나 부서만 남기고 파일을 나눠 주세요.",
     )
 
 
@@ -28,11 +30,17 @@ def collect_rows(rows: Iterable[Row]) -> tuple[Row, ...]:
             continue
         if width > MAX_COLUMNS:
             raise ReadError(
-                ReadErrorCode.TOO_MANY_COLUMNS, f"열은 {MAX_COLUMNS}개까지 비교할 수 있습니다."
+                ReadErrorCode.TOO_MANY_COLUMNS,
+                f"열이 {MAX_COLUMNS}개를 넘습니다.",
+                "비교에 필요한 열만 남겨 다시 저장해 주세요.",
             )
         if len(collected) >= MAX_DATA_ROWS + HEADER_SCAN_ROWS:
             raise too_many_rows()
         collected.append(Row(row.number, row.values[:width], row.filled))
     if not collected:
-        raise ReadError(ReadErrorCode.EMPTY_SHEET, "시트에 내용이 없습니다.")
+        raise ReadError(
+            ReadErrorCode.EMPTY_SHEET,
+            "시트에 내용이 없습니다.",
+            "다른 시트를 고르거나 내용이 있는 파일을 올려 주세요.",
+        )
     return tuple(collected)

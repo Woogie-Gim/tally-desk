@@ -7,6 +7,7 @@ from app.normalize.amount import parse_amount
 from app.normalize.date import parse_date
 from app.normalize.rules import DEFAULT_RULES, ColumnKind, NormalizeRules
 from app.normalize.text import (
+    is_dash,
     remove_hyphens,
     strip_company,
     unify_company,
@@ -55,6 +56,8 @@ def normalize_value(
 
     match kind:
         case ColumnKind.AMOUNT:
+            if rules.dash_zero and is_dash(text):
+                return Decimal(0)
             amount = parse_amount(text, unify=rules.amount)
             return text if amount is None else amount
         case ColumnKind.DATE:

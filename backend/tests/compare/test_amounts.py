@@ -8,6 +8,7 @@ from compare_helpers import assert_each_row_once, rows_in, table
 from app.compare import amounts
 from app.compare.amounts import compare_amounts
 from app.compare.models import (
+    AmountPair,
     Category,
     ColumnPair,
     CompareConfigError,
@@ -15,12 +16,14 @@ from app.compare.models import (
     CompareResult,
     DataIssue,
     IssueCode,
+    SingleAmount,
+    SplitAmount,
 )
 from app.normalize import ColumnKind
 from app.table import Table
 
 DATE = ColumnPair("날짜", "날짜", ColumnKind.DATE)
-AMOUNT = ColumnPair("금액", "금액", ColumnKind.AMOUNT)
+AMOUNT = AmountPair(SingleAmount("금액"), SingleAmount("금액"))
 PARTNER = ColumnPair("거래처", "거래처")
 
 
@@ -186,6 +189,68 @@ def test_후보가_하나뿐이면_거래처명이_달라도_맞춘다() -> None
     result = match(ledger(("2026-01-05", 1000, "홍길동")), ledger(("2026-01-05", 1000, "한빛상사")))
 
     assert rows_in(result, Category.MATCH) == [((0,), (0,))]
+    assert result.items[0].partner_mismatch
+
+
+@pytest.mark.parametrize(
+    ("left_name", "right_name"),
+    [("㈜한빛상사", "한빛상사"), ("한빛상사", "한빛상사 본점"), ("한빛상사", None), (None, None)],
+)
+def test_거래처명이_비슷하거나_비어_있으면_다름_표시를_하지_않는다(
+    left_name: str | None, right_name: str | None
+) -> None:
+    result = match(
+        ledger(("2026-01-05", 1000, left_name)), ledger(("2026-01-05", 1000, right_name))
+    )
+
+    assert [item.partner_mismatch for item in result.items] == [False]
+
+
+def test_입금과_출금_두_열을_금액_한_열과_대조한다() -> None:
+    bank = table(
+        "날짜 입금 출금",
+        ("2026-01-05", "1,000", None),
+        ("2026-01-06", 0, "2,000원"),
+        ("2026-01-07", 300, 400),
+        ("2026-01-08", None, 0),
+        ("2026-01-09", None, None),
+        ("2026-01-10", "미정", None),
+    )
+    book = table("날짜 금액", ("2026-01-06", "(2,000)"), ("2026-01-05", 1000), ("2026-01-06", 2000))
+    pair = AmountPair(SplitAmount("입금", "출금"), SingleAmount("금액"))
+
+    result = compare_amounts(bank, book, pair, DATE)
+
+    assert rows_in(result, Category.MATCH) == [((0,), (1,)), ((1,), (0,))]
+    # 출금은 음수이므로 양수 2,000과 맞추지 않음
+    assert rows_in(result, Category.RIGHT_ONLY) == [((), (2,))]
+    assert [item.left_amount for item in result.items[:2]] == [Decimal(1000), Decimal(-2000)]
+    assert result.issues == (
+        DataIssue(IssueCode.BOTH_AMOUNTS, (pair,), left_rows=(2,)),
+        DataIssue(IssueCode.NO_AMOUNT, (pair,), left_rows=(3,)),
+        DataIssue(IssueCode.NO_AMOUNT, (pair,), left_rows=(4,)),
+        DataIssue(IssueCode.INVALID_VALUE, (pair,), left_rows=(5,)),
+    )
+    assert_each_row_once(result, bank, book)
+
+
+def test_통장의_입출금과_장부의_차변_대변을_대조한다() -> None:
+    bank = table("날짜 입금 출금", ("2026-01-05", 1000, 0), ("2026-01-05", 0, 1000))
+    book = table("날짜 차변 대변", ("2026-01-05", None, 1000), ("2026-01-05", 1000, None))
+    pair = AmountPair(SplitAmount("입금", "출금"), SplitAmount("차변", "대변"))
+
+    result = compare_amounts(bank, book, pair, DATE)
+
+    assert rows_in(result, Category.MATCH) == [((0,), (1,)), ((1,), (0,))]
+
+
+def test_입금과_출금에_같은_열을_고르면_거부한다() -> None:
+    source = table("날짜 금액", ("2026-01-05", 1000))
+
+    with pytest.raises(CompareConfigError):
+        compare_amounts(
+            source, source, AmountPair(SplitAmount("금액", "금액"), SingleAmount("금액")), DATE
+        )
 
 
 def test_금액_차이로는_후보를_고르지_않는다() -> None:
@@ -267,4 +332,4 @@ def test_음수_허용_범위와_잘못된_열_종류를_거부한다() -> None:
     with pytest.raises(CompareConfigError):
         match(source, source, days=-1)
     with pytest.raises(CompareConfigError):
-        compare_amounts(source, source, ColumnPair("금액", "금액"), DATE)
+        compare_amounts(source, source, AMOUNT, ColumnPair("날짜", "날짜"))

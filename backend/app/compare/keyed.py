@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from decimal import Decimal
 
-from app.compare.keys import check_columns, group_by_key, normalize_column, split_duplicates
+from app.compare.keys import check_pairs, group_by_key, normalize_column, split_duplicates
 from app.compare.models import (
     Category,
     CellChange,
@@ -46,7 +46,7 @@ def _compare(
     value_pairs: Sequence[ColumnPair],
     rules: NormalizeRules,
 ) -> CompareResult:
-    check_columns(left, right, value_pairs)
+    check_pairs(left, right, value_pairs)
     groups = group_by_key(left, right, key_pairs, rules)
     split_duplicates(groups, key_pairs)
     values = [

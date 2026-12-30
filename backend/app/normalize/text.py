@@ -33,3 +33,7 @@ def strip_company(text: str) -> str:
 
 def remove_hyphens(text: str) -> str:
     return _HYPHEN.sub("", text)
+
+
+def is_dash(text: str) -> bool:
+    return bool(text.strip()) and not remove_hyphens(text)

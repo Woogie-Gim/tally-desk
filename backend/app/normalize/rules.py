@@ -21,6 +21,8 @@ class NormalizeRules:
     date: bool = True
     id_hyphen: bool = True
     company: bool = True
+    # 엑셀 회계 형식은 0을 -로 보여주지만 빈칸 표시로도 쓰여 기본은 꺼둠
+    dash_zero: bool = False
 
 
 DEFAULT_RULES = NormalizeRules()

@@ -1,4 +1,5 @@
 import datetime as dt
+from dataclasses import replace
 from decimal import Decimal
 
 import pytest
@@ -148,3 +149,13 @@ def test_잘못된_열_설정을_거부한다() -> None:
         compare_roster(source, source, [ColumnPair("없음", "사번")])
     with pytest.raises(CompareConfigError):
         compare_changes(source, source, [EMP], [NAME])
+
+
+def test_계산값_없는_수식은_비교에_쓰는_열에_있을_때만_막는다() -> None:
+    source = table("사번 이름 금액", ("001", "가", None))
+    broken = replace(source, uncalculated={"금액": (2,)})
+
+    assert compare_changes(source, broken, [EMP], [NAME]).items[0].category is Category.MATCH
+    with pytest.raises(CompareConfigError) as error:
+        compare_changes(source, broken, [EMP], [NAME, PAY])
+    assert "금액 열의 2행" in error.value.message

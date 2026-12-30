@@ -1,5 +1,7 @@
 from enum import StrEnum
 
+from app.errors import UserError
+
 
 class ReadErrorCode(StrEnum):
     UNSUPPORTED_FORMAT = "unsupported_format"
@@ -18,10 +20,5 @@ class ReadErrorCode(StrEnum):
     FORMULA_NOT_CALCULATED = "formula_not_calculated"
 
 
-class ReadError(Exception):
-    """사용자에게 그대로 보여줄 수 있는 읽기 오류. 셀 값은 메시지에 넣지 않음."""
-
-    def __init__(self, code: ReadErrorCode, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
+class ReadError(UserError):
+    """파일을 읽을 수 없는 원인."""

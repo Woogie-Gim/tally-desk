@@ -3,13 +3,14 @@
 import datetime as dt
 from bisect import bisect_left, bisect_right
 from collections import deque
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import NamedTuple
 
-from app.compare.keys import check_columns, normalize_column
+from app.compare.amount_source import read_amounts
+from app.compare.keys import check_pairs, normalize_column
 from app.compare.models import (
+    AmountPair,
     Category,
     ColumnPair,
     CompareConfigError,
@@ -62,7 +63,7 @@ class _Node:
 def compare_amounts(
     left: Table,
     right: Table,
-    amount_pair: ColumnPair,
+    amount_pair: AmountPair,
     date_pair: ColumnPair,
     partner_pair: ColumnPair | None = None,
     rules: NormalizeRules = DEFAULT_RULES,
@@ -71,16 +72,19 @@ def compare_amounts(
     day_tolerance: int = 0,
 ) -> CompareResult:
     """허용 오차와 허용 일수는 경계값을 포함."""
-    if amount_pair.kind is not ColumnKind.AMOUNT or date_pair.kind is not ColumnKind.DATE:
-        raise CompareConfigError("금액 열과 날짜 열의 종류를 확인해 주세요.")
+    if date_pair.kind is not ColumnKind.DATE:
+        raise CompareConfigError("날짜 열의 종류가 날짜가 아닙니다.", "날짜 열을 다시 골라 주세요.")
     if not amount_tolerance.is_finite() or amount_tolerance < 0 or day_tolerance < 0:
-        raise CompareConfigError("허용 오차와 허용 일수는 0 이상이어야 합니다.")
-    pairs = [amount_pair, date_pair, *([partner_pair] if partner_pair else [])]
-    check_columns(left, right, pairs)
+        raise CompareConfigError(
+            "허용 오차나 허용 일수가 음수입니다.", "0 이상의 숫자를 입력해 주세요."
+        )
+    check_pairs(left, right, [date_pair, *([partner_pair] if partner_pair else [])])
+    left_amounts, right_amounts = read_amounts(left, right, amount_pair, rules)
 
     issues: list[DataIssue] = []
-    left_nodes = _build_nodes(left, "left", pairs, rules, issues)
-    right_nodes = _build_nodes(right, "right", pairs, rules, issues)
+    columns = (amount_pair, date_pair, partner_pair)
+    left_nodes = _build_nodes(left, "left", left_amounts, columns, rules, issues)
+    right_nodes = _build_nodes(right, "right", right_amounts, columns, rules, issues)
     _link_candidates(left_nodes, right_nodes, amount_tolerance, day_tolerance)
 
     items = _confirm_matches(left_nodes)
@@ -95,26 +99,32 @@ def compare_amounts(
 def _build_nodes(
     table: Table,
     side: str,
-    pairs: Sequence[ColumnPair],
+    amounts: list[Decimal | IssueCode],
+    columns: tuple[AmountPair, ColumnPair, ColumnPair | None],
     rules: NormalizeRules,
     issues: list[DataIssue],
 ) -> list[_Node]:
-    amount_pair, date_pair, *partner = pairs
-    amounts = normalize_column(table, getattr(amount_pair, side), ColumnKind.AMOUNT, rules)
+    amount_pair, date_pair, partner_pair = columns
     dates = normalize_column(table, getattr(date_pair, side), ColumnKind.DATE, rules)
     names = [""] * len(table.rows)
-    if partner:
-        index = table.columns.index(getattr(partner[0], side))
+    if partner_pair:
+        index = table.columns.index(getattr(partner_pair, side))
         names = [partner_name_key(cell_to_text(row.values[index])) for row in table.rows]
 
     nodes: dict[tuple, _Node] = {}
     for row, (amount, date, name) in enumerate(zip(amounts, dates, names, strict=True)):
-        required = ((amount_pair, amount, Decimal), (date_pair, date, dt.date))
-        blank = tuple(pair for pair, value, _ in required if value is None)
-        invalid = tuple(pair for pair, value, type_ in required if not isinstance(value, type_))
-        if blank or invalid:
-            code = IssueCode.BLANK_KEY if blank else IssueCode.INVALID_VALUE
-            issues.append(DataIssue(code, blank or invalid, **{f"{side}_rows": (row,)}))
+        problems: list[tuple[IssueCode, AmountPair | ColumnPair]] = []
+        if isinstance(amount, IssueCode):
+            problems.append((amount, amount_pair))
+        if not isinstance(date, dt.date):
+            code = IssueCode.BLANK_KEY if date is None else IssueCode.INVALID_VALUE
+            problems.append((code, date_pair))
+        if problems:
+            # 원인이 둘이면 빈칸을 우선하고 한 행을 한 번만 기록
+            codes = [code for code, _ in problems]
+            code = IssueCode.BLANK_KEY if IssueCode.BLANK_KEY in codes else codes[0]
+            pairs = tuple(pair for problem, pair in problems if problem is code)
+            issues.append(DataIssue(code, pairs, **{f"{side}_rows": (row,)}))
             continue
         node = nodes.setdefault((amount, date, name), _Node(amount, date, name))
         node.rows.append(row)
@@ -143,7 +153,8 @@ def _link_candidates(
             total += end - start
             if total > MAX_CANDIDATES:
                 raise CompareLimitError(
-                    "금액과 날짜가 비슷한 행이 너무 많습니다. 허용 오차나 허용 일수를 줄여 주세요."
+                    "금액과 날짜가 비슷한 행이 너무 많습니다.",
+                    "허용 오차나 허용 일수를 줄여 주세요.",
                 )
             for right in by_date[date][start:end]:
                 names = (left.name, right.name)
@@ -190,6 +201,11 @@ def _clear_winner(node: _Node) -> _Node | None:
     return best.node
 
 
+def _names_differ(left: str, right: str) -> bool:
+    # 한쪽이 비어 있으면 다르다고 볼 근거가 없음
+    return bool(left and right) and similarity(left, right) < MIN_NAME_SIMILARITY
+
+
 def _confirm_matches(left_nodes: list[_Node]) -> list[ResultItem]:
     """서로가 서로의 분명한 최선일 때만 확정하고, 확정된 행을 빼며 반복."""
     items = []
@@ -211,6 +227,7 @@ def _confirm_matches(left_nodes: list[_Node]) -> list[ResultItem]:
                 left_amount=left.amount,
                 right_amount=right.amount,
                 day_diff=(right.date - left.date).days,
+                partner_mismatch=_names_differ(left.name, right.name),
             )
         )
         left.confirmed = right.confirmed = True

@@ -9,7 +9,7 @@ from decimal import Decimal
 from xml.etree.ElementTree import iterparse
 
 from openpyxl import load_workbook
-from openpyxl.utils.cell import range_boundaries
+from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.workbook import Workbook
 
@@ -26,7 +26,8 @@ _ZERO_PADDED_FORMAT = re.compile(r"0[0-]*0")
 def _corrupt() -> ReadError:
     return ReadError(
         ReadErrorCode.CORRUPT_FILE,
-        "파일이 손상되었거나 엑셀(xlsx) 형식이 아닙니다. 엑셀에서 열어 다시 저장해 주세요.",
+        "파일이 손상되었거나 엑셀(xlsx) 형식이 아닙니다.",
+        "엑셀에서 열리는지 확인하고 xlsx로 다시 저장해 주세요.",
     )
 
 
@@ -40,7 +41,8 @@ def _open_workbook(data: bytes) -> Iterator[Workbook]:
         if total > MAX_UNCOMPRESSED_BYTES:
             raise ReadError(
                 ReadErrorCode.UNCOMPRESSED_TOO_LARGE,
-                "압축을 푼 크기가 너무 큽니다. 필요한 시트만 남겨 다시 저장해 주세요.",
+                "파일의 압축을 푼 크기가 너무 큽니다.",
+                "필요한 시트만 남겨 다시 저장해 주세요.",
             )
         workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         yield workbook
@@ -59,9 +61,19 @@ def list_xlsx_sheets(data: bytes) -> tuple[str, ...]:
         return tuple(sheet.title for sheet in workbook.worksheets)
 
 
-def _scan_xml(source: io.BufferedIOBase) -> list[tuple[int, int, int, int]]:
-    """읽기 전용 모드가 알려주지 않는 병합 범위를 찾고, 계산값 없는 수식을 걸러냄."""
-    merges = []
+type Merge = tuple[int, int, int, int]
+
+
+def _formula_error(message: str) -> ReadError:
+    return ReadError(
+        ReadErrorCode.FORMULA_NOT_CALCULATED, message, "엑셀에서 열어 저장한 뒤 다시 올려 주세요."
+    )
+
+
+def _scan_xml(source: io.BufferedIOBase) -> tuple[list[Merge], dict[int, tuple[int, ...]]]:
+    """읽기 전용 모드가 알려주지 않는 병합 범위와 계산값 없는 수식의 위치(열별 행 번호)를 찾음."""
+    merges: list[Merge] = []
+    uncalculated: dict[int, list[int]] = {}
     sheet_data = None
     for event, element in iterparse(source, events=("start", "end")):  # noqa: S314
         tag = element.tag.rpartition("}")[2]
@@ -74,16 +86,15 @@ def _scan_xml(source: io.BufferedIOBase) -> list[tuple[int, int, int, int]]:
             value = children.get("v")
             # t="str"이면 빈 문자열이 계산 결과인 정상 수식
             if "f" in children and (value is None or not value.text) and element.get("t") != "str":
-                raise ReadError(
-                    ReadErrorCode.FORMULA_NOT_CALCULATED,
-                    f"{element.get('r', '일부')} 셀의 수식에 계산된 값이 없습니다. "
-                    "엑셀에서 열어 저장한 뒤 다시 올려 주세요.",
-                )
+                if element.get("r") is None:
+                    raise _formula_error("계산된 값이 없는 수식이 있습니다.")
+                row, column = coordinate_to_tuple(element.get("r"))
+                uncalculated.setdefault(column - 1, []).append(row)
         elif tag == "row" and sheet_data is not None:
             sheet_data.clear()
         elif tag == "mergeCell":
             merges.append(range_boundaries(element.get("ref")))
-    return merges
+    return merges, {column: tuple(rows) for column, rows in uncalculated.items()}
 
 
 def _convert(value: object, number_format: str) -> CellValue:
@@ -106,7 +117,7 @@ def _apply_zero_padding(number: int, pattern: str) -> str:
     return digits[:extra] + "".join(next(rest) if char == "0" else char for char in pattern)
 
 
-def _iter_rows(sheet, merges: list[tuple[int, int, int, int]]) -> Iterator[Row]:
+def _iter_rows(sheet, merges: list[Merge]) -> Iterator[Row]:
     # 가로 병합은 첫 칸 값만 의미가 있으므로 세로로만 채움
     starts: dict[int, list[tuple[int, int]]] = {}
     for min_col, min_row, _, max_row in merges:
@@ -132,18 +143,28 @@ def read_xlsx(data: bytes, sheet_name: str | None) -> Sheet:
     with _open_workbook(data) as workbook:
         sheets = {sheet.title: sheet for sheet in workbook.worksheets}
         if not sheets:
-            raise ReadError(ReadErrorCode.EMPTY_SHEET, "비교할 수 있는 시트가 없습니다.")
+            raise ReadError(
+                ReadErrorCode.EMPTY_SHEET,
+                "표가 들어 있는 시트가 없습니다.",
+                "내용이 있는 파일을 올려 주세요.",
+            )
         name = next(iter(sheets)) if sheet_name is None else sheet_name
         if name not in sheets:
-            raise ReadError(ReadErrorCode.SHEET_NOT_FOUND, "선택한 시트를 찾을 수 없습니다.")
+            raise ReadError(
+                ReadErrorCode.SHEET_NOT_FOUND,
+                "선택한 시트를 찾을 수 없습니다.",
+                "시트를 다시 골라 주세요.",
+            )
         sheet = sheets[name]
         # 파일에 적힌 크기 정보가 틀린 경우가 있어 실제 셀을 끝까지 읽음
         sheet.reset_dimensions()
         # 시트 XML 경로는 공개 API가 없어 내부 메서드 사용
         with sheet._get_source() as source:
-            merges = _scan_xml(source)
-        return Sheet(
-            name,
-            collect_rows(_iter_rows(sheet, merges)),
-            date_1904=workbook.epoch == CALENDAR_MAC_1904,
-        )
+            merges, uncalculated = _scan_xml(source)
+        try:
+            rows = collect_rows(_iter_rows(sheet, merges))
+        except ReadError as error:
+            if error.code == ReadErrorCode.EMPTY_SHEET and uncalculated:
+                raise _formula_error("시트의 모든 값이 계산되지 않은 수식입니다.") from None
+            raise
+        return Sheet(name, rows, workbook.epoch == CALENDAR_MAC_1904, uncalculated)

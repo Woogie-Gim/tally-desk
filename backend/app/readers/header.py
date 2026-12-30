@@ -3,7 +3,7 @@ from math import ceil
 from openpyxl.utils import get_column_letter
 
 from app.readers.errors import ReadError, ReadErrorCode
-from app.readers.limits import HEADER_SCAN_ROWS, MAX_DATA_ROWS, too_many_rows
+from app.readers.limits import HEADER_SCAN_ROWS, MAX_COLUMNS, MAX_DATA_ROWS, too_many_rows
 from app.table import CellValue, Row, Sheet, Table, cell_to_text, is_blank
 
 # 가장 넓은 행 대비 이 비율 이상 채워져야 헤더 후보로 봄
@@ -59,19 +59,35 @@ def build_table(sheet: Sheet, header_row: int | None = None) -> Table:
     number = guess_header_row(sheet) if header_row is None else header_row
     header = next((row for row in sheet.rows if row.number == number), None)
     if header is None:
-        raise ReadError(ReadErrorCode.HEADER_NOT_FOUND, "선택한 헤더 행에 내용이 없습니다.")
+        raise ReadError(
+            ReadErrorCode.HEADER_NOT_FOUND,
+            "선택한 헤더 행에 내용이 없습니다.",
+            "열 이름이 있는 행 번호를 골라 주세요.",
+        )
     data = [row for row in sheet.rows if row.number > number]
     if not data:
-        raise ReadError(ReadErrorCode.NO_DATA_ROWS, "헤더 행 아래에 데이터가 없습니다.")
+        raise ReadError(
+            ReadErrorCode.NO_DATA_ROWS,
+            "헤더 행 아래에 데이터가 없습니다.",
+            "헤더 행을 더 위쪽으로 바꾸거나 다른 시트를 골라 주세요.",
+        )
     if len(data) > MAX_DATA_ROWS:
         raise too_many_rows()
 
-    width = max(len(header.values), *(len(row.values) for row in data))
+    # 계산값 없는 수식뿐인 열도 목록에 남겨 사용자가 알 수 있게 함
+    formula_columns = [column + 1 for column in sheet.uncalculated if column < MAX_COLUMNS]
+    width = max(len(header.values), *(len(row.values) for row in data), *formula_columns)
+    names = _column_names(header, width)
     return Table(
-        _column_names(header, width),
+        names,
         tuple(
             Row(row.number, row.values + (None,) * (width - len(row.values)), row.filled)
             for row in data
         ),
         sheet.date_1904,
+        {
+            names[column]: rows
+            for column, all_rows in sheet.uncalculated.items()
+            if column < width and (rows := tuple(row for row in all_rows if row > number))
+        },
     )

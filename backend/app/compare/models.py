@@ -4,16 +4,23 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 
+from app.errors import UserError
 from app.normalize import ColumnKind
 from app.table import CellValue
 
 
-class CompareConfigError(ValueError):
-    """열 선택이나 허용 범위가 잘못됨. 메시지는 사용자에게 보여줄 수 있음."""
+class CompareConfigError(UserError):
+    """열 선택이나 허용 범위가 잘못됨."""
+
+    def __init__(self, message: str, solution: str) -> None:
+        super().__init__("invalid_settings", message, solution)
 
 
-class CompareLimitError(ValueError):
-    """설정은 맞지만 계산량이 너무 많음. 메시지는 사용자에게 보여줄 수 있음."""
+class CompareLimitError(UserError):
+    """설정은 맞지만 계산량이 너무 많음."""
+
+    def __init__(self, message: str, solution: str) -> None:
+        super().__init__("too_many_candidates", message, solution)
 
 
 class CompareMode(StrEnum):
@@ -38,6 +45,10 @@ class IssueCode(StrEnum):
     DUPLICATE_KEY = "duplicate_key"
     # 금액이나 날짜로 해석할 수 없음. 합산할 금액이 빈칸인 경우도 포함
     INVALID_VALUE = "invalid_value"
+    # 입금과 출금이 모두 0이 아님
+    BOTH_AMOUNTS = "both_amounts"
+    # 입금과 출금이 모두 비었거나 0
+    NO_AMOUNT = "no_amount"
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +56,36 @@ class ColumnPair:
     left: str
     right: str
     kind: ColumnKind = ColumnKind.TEXT
+
+
+@dataclass(frozen=True, slots=True)
+class SingleAmount:
+    column: str
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        return (self.column,)
+
+
+@dataclass(frozen=True, slots=True)
+class SplitAmount:
+    """입금과 출금(장부는 차변과 대변)이 다른 열. 입금에서 출금을 뺀 값으로 계산."""
+
+    deposit: str
+    withdrawal: str
+
+    @property
+    def columns(self) -> tuple[str, ...]:
+        return (self.deposit, self.withdrawal)
+
+
+type AmountSource = SingleAmount | SplitAmount
+
+
+@dataclass(frozen=True, slots=True)
+class AmountPair:
+    left: AmountSource
+    right: AmountSource
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +110,8 @@ class ResultItem:
     right_amount: Decimal | None = None
     # 오른쪽 날짜에서 왼쪽 날짜를 뺀 일수
     day_diff: int | None = None
+    # 금액과 날짜로 맞췄지만 거래처명이 많이 다름
+    partner_mismatch: bool = False
 
     @property
     def amount_diff(self) -> Decimal | None:
@@ -81,7 +124,7 @@ class ResultItem:
 class DataIssue:
     code: IssueCode
     # 문제가 있는 열
-    columns: tuple[ColumnPair, ...]
+    columns: tuple[ColumnPair | AmountPair, ...]
     left_rows: tuple[int, ...] = ()
     right_rows: tuple[int, ...] = ()
 

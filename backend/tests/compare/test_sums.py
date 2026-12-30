@@ -1,15 +1,22 @@
 from decimal import Decimal
 
-import pytest
 from compare_helpers import assert_each_row_once, rows_in, table
 
-from app.compare.models import Category, ColumnPair, CompareConfigError, DataIssue, IssueCode
+from app.compare.models import (
+    AmountPair,
+    Category,
+    ColumnPair,
+    DataIssue,
+    IssueCode,
+    SingleAmount,
+    SplitAmount,
+)
 from app.compare.sums import compare_sums
 from app.normalize import ColumnKind
 from app.table import Row, Table
 
 ORDER = ColumnPair("발주번호", "발주번호", ColumnKind.CODE)
-QTY = ColumnPair("수량", "수량", ColumnKind.AMOUNT)
+QTY = AmountPair(SingleAmount("수량"), SingleAmount("수량"))
 
 
 def test_분할_입고_합계를_비교하고_원본_행을_남긴다() -> None:
@@ -106,8 +113,14 @@ def test_세로로_병합한_금액을_여러_번_더하지_않는다() -> None:
     assert result.issues == (DataIssue(IssueCode.INVALID_VALUE, (QTY,), right_rows=(1,)),)
 
 
-def test_금액이_아닌_열은_합산할_수_없다() -> None:
-    source = table("발주번호 수량", ("1", 1))
+def test_입금에서_출금을_뺀_금액을_합산한다() -> None:
+    left = table("발주번호 입금 출금", ("1", 1000, 0), ("1", 0, 300), ("2", 5, 5), ("2", 10, None))
+    right = table("발주번호 수량", ("1", 700), ("2", 10))
+    pair = AmountPair(SplitAmount("입금", "출금"), SingleAmount("수량"))
 
-    with pytest.raises(CompareConfigError):
-        compare_sums(source, source, [ORDER], ColumnPair("수량", "수량"))
+    result = compare_sums(left, right, [ORDER], pair)
+
+    assert rows_in(result, Category.MATCH) == [((0, 1), (0,))]
+    assert rows_in(result, Category.REVIEW) == [((3,), (1,))]
+    assert result.issues == (DataIssue(IssueCode.BOTH_AMOUNTS, (pair,), left_rows=(2,)),)
+    assert_each_row_once(result, left, right)
