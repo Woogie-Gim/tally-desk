@@ -4,6 +4,8 @@ description = "여러 번 나눠 들어온 수량을 발주별로 더해 발주 
 mode = "sums"
 left_label = "발주"
 right_label = "입고"
+left_sample = "발주_현황_샘플.xlsx"
+right_sample = "입고_내역_샘플.csv"
 
 [[keys]]
 names = ["발주번호", "주문번호", "PO번호"]

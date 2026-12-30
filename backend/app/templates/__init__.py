@@ -55,6 +55,9 @@ class Template(ColumnNames):
     mode: CompareMode
     left_label: str
     right_label: str
+    # 체험용 샘플을 내려받을 때 쓰는 파일 이름. 없으면 체험 버튼을 두지 않음
+    left_sample: str | None = None
+    right_sample: str | None = None
     keys: tuple[KeyRule, ...] = ()
     values: tuple[ValueRule, ...] = ()
     amount_tolerance: Decimal = Field(default=Decimal(0), ge=0)

@@ -4,3 +4,5 @@
 *.pdf binary
 *.ttf binary
 *.otf binary
+# 샘플은 줄바꿈과 인코딩까지 그대로 보관
+backend/app/samples/** -text

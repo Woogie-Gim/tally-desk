@@ -39,6 +39,8 @@ def test_템플릿_8종을_순서대로_돌려준다(client: TestClient) -> None
         "right_label": "장부",
         "left_terms": ["입금", "출금"],
         "right_terms": ["차변", "대변"],
+        "left_sample": "통장_거래내역_샘플.xlsx",
+        "right_sample": "보통예금_장부_샘플.csv",
     }
 
 

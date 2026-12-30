@@ -4,6 +4,8 @@ description = "직원별로 지난달과 달라진 급여 항목, 입사자와 �
 mode = "changes"
 left_label = "지난달"
 right_label = "이번 달"
+left_sample = "급여대장_12월_샘플.xlsx"
+right_sample = "급여대장_1월_샘플.xlsx"
 before_after = true
 
 [[keys]]

@@ -134,7 +134,7 @@ def _empty_preview(sheet: str, error: ReadError) -> Preview:
     )
 
 
-def _add_source(
+def add_source(
     state: AppState, filename: str, data: bytes, origin: Literal["file", "google_sheet"]
 ) -> SourceInfo:
     label = "구글시트" if origin == "google_sheet" else filename
@@ -190,13 +190,13 @@ async def upload_file(
     남지 않도록 주소가 아닌 헤더(퍼센트 인코딩)로 받음.
     """
     data = await read_limited(request.stream(), request.headers.get("content-length"))
-    return await state.worker.run(_add_source, state, unquote(x_filename), data, "file")
+    return await state.worker.run(add_source, state, unquote(x_filename), data, "file")
 
 
 @router.post("/google-sheet")
 async def load_google_sheet(body: GoogleSheetRequest, state: State) -> SourceInfo:
     data = await download_csv(state.http, parse_link(body.url))
-    return await state.worker.run(_add_source, state, "sheet.csv", data, "google_sheet")
+    return await state.worker.run(add_source, state, "sheet.csv", data, "google_sheet")
 
 
 @router.post("/preview")

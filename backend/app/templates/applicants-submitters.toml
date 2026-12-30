@@ -4,6 +4,8 @@ description = "신청했지만 제출하지 않은 사람과 신청 없이 제�
 mode = "roster"
 left_label = "신청자"
 right_label = "제출자"
+left_sample = "신청자_명단_샘플.csv"
+right_sample = "제출자_명단_샘플.csv"
 
 [[keys]]
 names = ["접수번호", "신청번호", "수험번호", "학번", "사번"]

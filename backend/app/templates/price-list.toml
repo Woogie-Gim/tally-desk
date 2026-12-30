@@ -4,6 +4,8 @@ description = "품목별로 바뀐 단가와 추가, 삭제된 품목을 찾습�
 mode = "changes"
 left_label = "이전 단가표"
 right_label = "새 단가표"
+left_sample = "단가표_2025년_샘플.xlsx"
+right_sample = "단가표_2026년_샘플.xlsx"
 before_after = true
 change_rate = true
 

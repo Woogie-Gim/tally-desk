@@ -4,6 +4,8 @@ description = "품목별 전산 수량과 실제로 센 수량의 차이를 찾�
 mode = "changes"
 left_label = "전산 재고"
 right_label = "실사 재고"
+left_sample = "전산_재고_샘플.csv"
+right_sample = "재고_실사표_샘플.xlsx"
 
 [[keys]]
 names = ["품번", "품목코드", "상품코드", "제품코드", "자재코드", "SKU", "바코드"]
