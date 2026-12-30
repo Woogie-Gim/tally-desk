@@ -6,7 +6,7 @@
 
 ## 현재 단계
 
-4단계 완료. 다음은 5단계 Dockerfile, GitHub Actions, 배포 호출(사용자 확인 후 시작).
+5단계 완료. 다음은 6단계 PDF와 PNG 저장, E2E 테스트, 5만 행 성능 측정(사용자 확인 후 시작).
 
 ## 작업 규칙
 
@@ -20,6 +20,12 @@
 - 단계가 끝날 때마다 `docs/progress.md`와 위의 현재 단계를 갱신한다
 
 ## 명령어
+
+Docker(저장소 루트에서 실행). 배포 설정은 `docs/deploy.md`
+
+- 빌드: `docker build -t tallydesk .`
+- 배포 값으로 실행: `docker run --rm -p 127.0.0.1:8080:8000 --env-file deploy/render.env --memory=512m --memory-swap=512m tallydesk`
+- 확인: `sh deploy/smoke.sh http://127.0.0.1:8080`
 
 백엔드(`backend/`에서 실행)
 
