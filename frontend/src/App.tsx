@@ -1,38 +1,307 @@
-import { useEffect, useState } from 'react'
-import { fetchHealth } from './api/health'
+import { useEffect, useRef, useState } from 'react'
+import { discard, runCompare, suggestSettings, toApiError, type ApiError } from './api/client'
+import type { ResultInfo, Side, SourceInfo, TableRef } from './api/types'
+import { Busy } from './components/Busy'
+import { ErrorNotice } from './components/ErrorNotice'
+import { FilePicker } from './components/FilePicker'
+import { PreviewPanel } from './components/PreviewPanel'
+import { toDraft, toSettings, type Draft } from './settings'
+import { MethodStep, type Method } from './steps/MethodStep'
+import { ResultStep } from './steps/ResultStep'
+import { SettingsStep } from './steps/SettingsStep'
 
-type ServerState = { kind: 'checking' } | { kind: 'ok'; version: string } | { kind: 'error' }
+const STEPS = ['비교 방식', '파일 올리기', '미리보기', '열 설정', '결과'] as const
+const SIDES = ['left', 'right'] as const
 
-function serverMessage(state: ServerState): string {
-  switch (state.kind) {
-    case 'checking':
-      return '서버 상태 확인 중'
-    case 'ok':
-      return `서버 정상 (버전 ${state.version})`
-    case 'error':
-      return '서버에 연결할 수 없습니다'
-  }
+type Sources = Record<Side, SourceInfo | null>
+
+function tableRef({ id, preview }: SourceInfo): TableRef {
+  return { source_id: id, sheet: preview.sheet, header_row: preview.header_row }
 }
 
 export function App() {
-  const [server, setServer] = useState<ServerState>({ kind: 'checking' })
+  const [step, setStep] = useState(0)
+  const [method, setMethod] = useState<Method | null>(null)
+  const [sources, setSources] = useState<Sources>({ left: null, right: null })
+  const [previewBusy, setPreviewBusy] = useState({ left: false, right: false })
+  const [suggested, setSuggested] = useState<{ key: string; draft: Draft } | null>(null)
+  const [result, setResult] = useState<ResultInfo | null>(null)
+  const [comparing, setComparing] = useState(false)
+  const [error, setError] = useState<ApiError | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const firstRender = useRef(true)
+
+  const { left, right } = sources
+  const ready =
+    left?.preview.problem === null &&
+    right?.preview.problem === null &&
+    !previewBusy.left &&
+    !previewBusy.right
+  // 방식, 파일, 시트, 헤더 중 하나라도 바뀌면 열 설정을 다시 제안받음
+  const request =
+    method && left && right
+      ? {
+          left: tableRef(left),
+          right: tableRef(right),
+          mode: method.mode,
+          template_id: method.templateId,
+        }
+      : null
+  const requestKey = request && JSON.stringify(request)
+  const draft = suggested && suggested.key === requestKey ? suggested.draft : null
+  const settings = draft && toSettings(draft)
+  const reachable = [
+    true,
+    method !== null,
+    method !== null && left !== null && right !== null,
+    method !== null && ready,
+    result !== null,
+  ]
 
   useEffect(() => {
-    const controller = new AbortController()
-    fetchHealth(controller.signal)
-      .then(({ version }) => setServer({ kind: 'ok', version }))
-      .catch(() => {
-        // 화면을 떠나며 취소된 요청은 오류로 표시하지 않음
-        if (!controller.signal.aborted) setServer({ kind: 'error' })
-      })
-    return () => controller.abort()
+    // 칸 밖에 놓은 파일을 브라우저가 열어 화면이 사라지는 것을 막음
+    const prevent = (event: DragEvent) => event.preventDefault()
+    window.addEventListener('dragover', prevent)
+    window.addEventListener('drop', prevent)
+    return () => {
+      window.removeEventListener('dragover', prevent)
+      window.removeEventListener('drop', prevent)
+    }
   }, [])
 
+  useEffect(() => {
+    // 단계가 바뀐 것을 화면 읽기 프로그램도 알 수 있게 제목으로 이동
+    if (firstRender.current) firstRender.current = false
+    else headingRef.current?.focus()
+  }, [step])
+
+  const needsSuggestion = step === 3 && draft === null
+  useEffect(() => {
+    if (!needsSuggestion || !requestKey) return
+    const controller = new AbortController()
+    suggestSettings(JSON.parse(requestKey), controller.signal)
+      .then((loaded) => setSuggested({ key: requestKey, draft: toDraft(loaded) }))
+      .catch((caught) => {
+        if (!controller.signal.aborted) setError(toApiError(caught))
+      })
+    return () => controller.abort()
+  }, [needsSuggestion, requestKey, attempt])
+
+  function clearResult() {
+    if (result) discard('results', result.id)
+    setResult(null)
+  }
+
+  function go(next: number) {
+    setError(null)
+    setStep(next)
+  }
+
+  function updateSource(side: Side, source: SourceInfo | null) {
+    clearResult()
+    setSources((current) => ({ ...current, [side]: source }))
+  }
+
+  function replaceSource(side: Side, source: SourceInfo) {
+    const old = sources[side]
+    if (old) discard('sources', old.id)
+    updateSource(side, source)
+  }
+
+  function dropSources() {
+    clearResult()
+    for (const side of SIDES) {
+      const source = sources[side]
+      if (source) discard('sources', source.id)
+    }
+    setSources({ left: null, right: null })
+    setPreviewBusy({ left: false, right: false })
+    setSuggested(null)
+  }
+
+  function uploadAgain() {
+    dropSources()
+    go(1)
+  }
+
+  function restart() {
+    dropSources()
+    setMethod(null)
+    go(0)
+  }
+
+  async function compare() {
+    if (!request || !settings || typeof settings === 'string') return
+    setComparing(true)
+    setError(null)
+    try {
+      const next = await runCompare({ left: request.left, right: request.right, settings })
+      clearResult()
+      setResult(next)
+      setStep(4)
+    } catch (caught) {
+      setError(toApiError(caught))
+    } finally {
+      setComparing(false)
+    }
+  }
+
+  const labels = method?.labels ?? { left: '왼쪽 파일', right: '오른쪽 파일' }
+  const expired = error?.code === 'expired' || error?.code === 'not_found'
   return (
-    <main>
-      <h1>TallyDesk</h1>
-      <p>엑셀, CSV, 구글시트 두 개를 비교해 변경, 누락, 금액 차이를 찾습니다.</p>
-      <p role="status">{serverMessage(server)}</p>
-    </main>
+    <>
+      <header className="app-header">
+        <div>
+          <h1>TallyDesk</h1>
+          <p>엑셀, CSV, 구글시트 두 개를 비교해 변경, 누락, 금액 차이를 찾습니다.</p>
+        </div>
+        {method && (
+          <button type="button" onClick={restart} disabled={comparing}>
+            처음부터 다시 시작
+          </button>
+        )}
+      </header>
+      <main>
+        <p className="notice notice-warning">
+          <strong>실제 개인정보를 올리지 마세요.</strong> 데모 서비스이므로 가상 데이터만 사용해
+          주세요. 올린 파일과 결과는 서버 메모리에만 두고 각각 30분 뒤 삭제합니다.
+        </p>
+        <nav aria-label="진행 단계">
+          <ol className="steps">
+            {STEPS.map((name, index) => (
+              <li key={name}>
+                <button
+                  type="button"
+                  aria-current={index === step ? 'step' : undefined}
+                  disabled={!reachable[index] || comparing}
+                  onClick={() => go(index)}
+                >
+                  {index + 1}. {name}
+                </button>
+              </li>
+            ))}
+          </ol>
+        </nav>
+        <h2 ref={headingRef} tabIndex={-1}>
+          {STEPS[step]}
+          {method && step > 0 && <span className="tag">{method.name}</span>}
+        </h2>
+
+        {step === 0 && (
+          <MethodStep
+            method={method}
+            onSelect={(next) => {
+              clearResult()
+              setMethod(next)
+            }}
+          />
+        )}
+        {step === 1 && (
+          <div className="columns">
+            {SIDES.map((side) => (
+              <FilePicker
+                key={side}
+                label={labels[side]}
+                source={sources[side]}
+                onLoad={(source) => replaceSource(side, source)}
+              />
+            ))}
+          </div>
+        )}
+        {step === 2 && left && right && (
+          <div className="columns">
+            {SIDES.map((side) => {
+              const source = side === 'left' ? left : right
+              return (
+                <PreviewPanel
+                  key={source.id}
+                  label={labels[side]}
+                  source={source}
+                  onBusy={(busy) => setPreviewBusy((current) => ({ ...current, [side]: busy }))}
+                  onChange={(preview) => updateSource(side, { ...source, preview })}
+                  onExpired={uploadAgain}
+                />
+              )
+            })}
+          </div>
+        )}
+        {step === 3 && left && right && (
+          <>
+            {!draft && !error && <Busy>알맞은 열을 찾는 중</Busy>}
+            {draft && requestKey && (
+              <fieldset className="plain" disabled={comparing}>
+                <SettingsStep
+                  draft={draft}
+                  columns={{ left: left.preview.columns, right: right.preview.columns }}
+                  labels={labels}
+                  onChange={(next) => {
+                    clearResult()
+                    setSuggested({ key: requestKey, draft: next })
+                  }}
+                />
+              </fieldset>
+            )}
+          </>
+        )}
+        {step === 4 && result && <ResultStep result={result} labels={labels} />}
+
+        {error && (
+          <ErrorNotice error={error}>
+            {expired ? (
+              <button type="button" onClick={uploadAgain}>
+                파일 다시 올리기
+              </button>
+            ) : (
+              !draft && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null)
+                    setAttempt(attempt + 1)
+                  }}
+                >
+                  다시 시도
+                </button>
+              )
+            )}
+          </ErrorNotice>
+        )}
+        {typeof settings === 'string' && step === 3 && (
+          <p className="notice notice-warning">
+            <strong>설정 확인:</strong> {settings}
+          </p>
+        )}
+        {comparing && <Busy>비교하는 중입니다. 행이 많으면 시간이 걸릴 수 있습니다.</Busy>}
+
+        <div className="actions">
+          {step > 0 && (
+            <button type="button" onClick={() => go(step - 1)} disabled={comparing}>
+              {step === 4 ? '설정 바꿔 다시 비교' : '이전'}
+            </button>
+          )}
+          {step < 3 && (
+            <button
+              type="button"
+              className="primary"
+              disabled={!reachable[step + 1]}
+              onClick={() => go(step + 1)}
+            >
+              다음
+            </button>
+          )}
+          {step === 3 && (
+            <button
+              type="button"
+              className="primary"
+              disabled={comparing || !settings || typeof settings === 'string'}
+              onClick={() => void compare()}
+            >
+              비교 실행
+            </button>
+          )}
+        </div>
+      </main>
+    </>
   )
 }
