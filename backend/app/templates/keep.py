@@ -94,7 +94,11 @@ def _keep_pairs(
                 ),
                 None,
             )
-            found = found and replace(found, kind=pair.kind)
+            if found:
+                found = replace(found, kind=pair.kind)
+            else:
+                # 대신할 열을 찾지 못하면 사라진 칸만 비워 사용자가 고르게 함
+                found = replace(pair, **{"right" if left_stays else "left": ""})
         else:
             found = next(
                 (

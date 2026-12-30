@@ -51,6 +51,23 @@ def test_사라진_열만_다시_추천한다() -> None:
     )
 
 
+def test_대신할_열이_없으면_사라진_칸만_비워_둔다() -> None:
+    before = table("사번 금액 메모", ("001", 5, "x"))
+    previous = replace(
+        suggest_settings(before, before, CompareMode.CHANGES),
+        key_pairs=(ColumnPair("사번", "사번", T),),
+        value_pairs=(ColumnPair("금액", "금액", A), ColumnPair("메모", "메모", T)),
+    )
+    left = table("가나 금액 다라", ("001", 5, "x"))
+
+    settings = keep(previous, (before, before), (left, before))
+
+    assert settings.key_pairs == (ColumnPair("", "사번", T),)
+    assert settings.value_pairs == (ColumnPair("금액", "금액", A), ColumnPair("", "메모", T))
+    # 시트를 되돌리면 비었던 칸이 다시 채워짐
+    assert keep(settings, (left, before), (before, before)) == previous
+
+
 def test_양쪽에서_사라진_짝은_새로_생긴_열로만_채운다() -> None:
     before = table("사번 1월급여 비고", ("001", 5, "x"))
     previous = replace(
