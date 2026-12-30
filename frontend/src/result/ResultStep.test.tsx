@@ -9,6 +9,8 @@ type ItemsBody = { result_id: string; query: ItemQuery; offset: number; limit: n
 let items: (body: ItemsBody) => Response
 let detail: (body: { index: number; offset: number; issues: boolean }) => Response
 let asked: ItemsBody[]
+let exported: unknown[]
+let file: () => Response
 
 const page = (list: Item[], total = list.length) => Response.json({ total, items: list })
 const failure = (code: string, status: number) =>
@@ -16,11 +18,17 @@ const failure = (code: string, status: number) =>
 
 beforeEach(() => {
   asked = []
+  exported = []
+  file = () => failure('unexpected', 500)
   items = () => page([])
   detail = () => failure('unexpected', 500)
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const body = JSON.parse(init.body as string)
     if (path === '/api/results/detail') return detail(body)
+    if (path === '/api/results/export') {
+      exported.push(body)
+      return file()
+    }
     expect(path).toBe('/api/results/items')
     asked.push(body)
     return items(body)
@@ -302,4 +310,49 @@ test('불러오지 못하면 원인을 알리고 다시 시도할 수 있다', a
 
   expect(await table().findByText('A-1')).toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('필터와 관계없이 전체 결과를 서버가 정한 이름으로 저장한다', async () => {
+  const downloads: string[] = []
+  vi.stubGlobal('URL', { createObjectURL: () => 'blob:1', revokeObjectURL: () => undefined })
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    downloads.push(this.download)
+  })
+  const name = 'tallydesk_급여_20260131_092000.xlsx'
+  file = () =>
+    new Response('내용', {
+      headers: {
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}`,
+      },
+    })
+  show(makeResult({ id: 'r1', counts: { match: 5, changed: 1 }, partner_mismatches: 2 }))
+  const panel = within(screen.getByRole('region', { name: '결과 저장' }))
+  expect(panel.getByText(/필터나 검색과 관계없이 전체 결과를 저장합니다/)).toBeInTheDocument()
+  expect(panel.getByText(/거래처명 다름 2건은 일치에 속하므로/)).toBeInTheDocument()
+
+  fireEvent.click(panel.getByRole('button', { name: '엑셀로 저장' }))
+  expect(panel.getByRole('button', { name: 'CSV로 저장' })).toBeDisabled()
+  expect(await panel.findByText(`${name} 파일을 저장했습니다.`)).toBeInTheDocument()
+  fireEvent.click(panel.getByLabelText('일치 항목 5건도 포함'))
+  fireEvent.click(panel.getByRole('button', { name: 'CSV로 저장' }))
+
+  await waitFor(() => expect(downloads).toHaveLength(2))
+  expect(downloads[0]).toBe(name)
+  expect(exported).toEqual([
+    { result_id: 'r1', format: 'xlsx', include_matches: false },
+    { result_id: 'r1', format: 'csv', include_matches: true },
+  ])
+})
+
+test('저장하지 못하면 이유를 알리고 만료되면 결과 안내로 바꾼다', async () => {
+  file = () => failure('export_too_large', 413)
+  show(makeResult({ counts: { changed: 1 } }))
+  fireEvent.click(screen.getByRole('button', { name: '엑셀로 저장' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('해결 방법: 해결')
+
+  file = () => failure('expired', 410)
+  fireEvent.click(screen.getByRole('button', { name: 'CSV로 저장' }))
+  expect(await screen.findByText('결과 보관 시간이 지났습니다')).toBeInTheDocument()
 })

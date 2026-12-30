@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { fetchTemplates, toApiError, type ApiError } from '../api/client'
+import { fetchTemplates, sampleUrl, toApiError, type ApiError } from '../api/client'
 import type { Mode, Side, Template } from '../api/types'
 import { Busy } from '../components/Busy'
 import { ErrorNotice } from '../components/ErrorNotice'
@@ -15,7 +15,10 @@ export interface Method {
 
 interface Props {
   method: Method | null
+  // 샘플을 불러오는 동안에는 고를 수 없음
+  disabled: boolean
   onSelect: (method: Method) => void
+  onTry: (method: Method) => void
 }
 
 const DEFAULT_LABELS = { left: '왼쪽 파일', right: '오른쪽 파일' }
@@ -31,7 +34,7 @@ function toMethod(template: Template): Method {
   }
 }
 
-export function MethodStep({ method, onSelect }: Props) {
+export function MethodStep({ method, disabled, onSelect, onTry }: Props) {
   const [templates, setTemplates] = useState<Template[] | null>(null)
   const [error, setError] = useState<ApiError | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -53,7 +56,10 @@ export function MethodStep({ method, onSelect }: Props) {
     <>
       <section aria-label="템플릿으로 시작">
         <h3>템플릿으로 시작</h3>
-        <p className="hint">업무를 고르면 비교 방식과 열이 미리 채워집니다.</p>
+        <p className="hint">
+          업무를 고르면 비교 방식과 열이 미리 채워집니다. 파일이 없어도 샘플로 결과까지 바로 볼 수
+          있습니다.
+        </p>
         {!templates && !error && <Busy>템플릿 불러오는 중</Busy>}
         {error && (
           <ErrorNotice error={error}>
@@ -64,17 +70,45 @@ export function MethodStep({ method, onSelect }: Props) {
         )}
         <div className="cards">
           {templates?.map((template) => (
-            <button
-              key={template.id}
-              type="button"
-              className="card"
-              aria-pressed={method?.templateId === template.id}
-              onClick={() => onSelect(toMethod(template))}
-            >
-              <strong>{template.name}</strong>
-              <span>{template.description}</span>
-              <span className="tag">{MODE_NAMES[template.mode]}</span>
-            </button>
+            <div key={template.id} className="template" role="group" aria-label={template.name}>
+              <button
+                type="button"
+                className="card"
+                aria-pressed={method?.templateId === template.id}
+                disabled={disabled}
+                onClick={() => onSelect(toMethod(template))}
+              >
+                <strong>{template.name}</strong>
+                <span>{template.description}</span>
+                <span className="tag">{MODE_NAMES[template.mode]}</span>
+              </button>
+              {template.left_sample && template.right_sample && (
+                <div className="sample">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => onTry(toMethod(template))}
+                  >
+                    샘플로 체험하기
+                  </button>
+                  <details>
+                    <summary>샘플 파일 받기</summary>
+                    <ul>
+                      <li>
+                        <a href={sampleUrl(template.id, 'left')} download={template.left_sample}>
+                          {template.left_sample}
+                        </a>
+                      </li>
+                      <li>
+                        <a href={sampleUrl(template.id, 'right')} download={template.right_sample}>
+                          {template.right_sample}
+                        </a>
+                      </li>
+                    </ul>
+                  </details>
+                </div>
+              )}
+            </div>
           ))}
         </div>
       </section>
@@ -87,6 +121,7 @@ export function MethodStep({ method, onSelect }: Props) {
               type="button"
               className="card"
               aria-pressed={method?.templateId === null && method.mode === mode}
+              disabled={disabled}
               onClick={() =>
                 onSelect({
                   mode,

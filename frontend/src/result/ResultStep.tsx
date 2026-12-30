@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ResultInfo } from '../api/types'
+import { ExportPanel } from './ExportPanel'
 import { FIRST_VIEW, type Filter } from './filter'
 import { ResultTable } from './ResultTable'
 import { ShareChart } from './ShareChart'
@@ -91,6 +92,7 @@ export function ResultStep({ result, onCompareAgain, onUploadAgain }: Props) {
           까지 볼 수 있습니다.
         </span>
       </div>
+      <ExportPanel result={result} onExpired={onExpired} />
       <ResultTable
         result={result}
         view={view}

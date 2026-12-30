@@ -14,6 +14,8 @@ const TEMPLATES = [
     right_label: '장부',
     left_terms: ['입금', '출금'],
     right_terms: ['차변', '대변'],
+    left_sample: '통장_샘플.xlsx',
+    right_sample: '장부_샘플.csv',
   },
 ]
 
@@ -129,7 +131,7 @@ function choose(label: string, picked: File) {
 
 async function goToFiles() {
   render(<App />)
-  fireEvent.click(await screen.findByRole('button', { name: /통장과 장부/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /^통장과 장부/ }))
   next()
 }
 
@@ -189,7 +191,7 @@ test('개인정보 안내는 첫 화면에서 모두 보여주고 이후에는 �
   render(<App />)
   expect(screen.getByText(/최대 1시간쯤 남을 수 있습니다/)).toBeVisible()
 
-  fireEvent.click(await screen.findByRole('button', { name: /통장과 장부/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /^통장과 장부/ }))
   next()
 
   const summary = screen.getByText(/자세히 보기/)
@@ -208,6 +210,54 @@ test('금액 두 열은 통장과 장부에서 각각 쓰는 말로 부른다', 
   expect(screen.getByLabelText('장부 차변 열')).toBeInTheDocument()
   expect(screen.getByLabelText('장부 대변 열')).toBeInTheDocument()
   expect(screen.queryByText(/장부는 차변/)).not.toBeInTheDocument()
+})
+
+test('샘플로 체험하기를 한 번 누르면 결과까지 가고 앞 단계의 설정도 볼 수 있다', async () => {
+  answers['POST /api/samples/load'] = () =>
+    Response.json({
+      left: source('s1', ['일자', '입금', '출금']),
+      right: source('s2', ['일자', '금액']),
+    })
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: '샘플로 체험하기' }))
+  expect(screen.getByRole('button', { name: /^통장과 장부/ })).toBeDisabled()
+
+  expect(await screen.findByLabelText('분류별 건수')).toBeInTheDocument()
+  expect(sent('/api/samples/load')).toEqual([{ template_id: 'bank-ledger' }])
+  expect(sent('/api/results')).toEqual([
+    {
+      left: { source_id: 's1', sheet: '1월', header_row: 1 },
+      right: { source_id: 's2', sheet: '1월', header_row: 1 },
+      template_id: 'bank-ledger',
+      settings: SETTINGS,
+    },
+  ])
+  click('설정 바꿔 다시 비교')
+  expect(screen.getByLabelText('통장 입금 열')).toHaveValue('입금')
+  // 이미 받은 추천을 쓰므로 다시 묻지 않음
+  expect(sent('/api/settings/suggest')).toHaveLength(1)
+  click('2. 파일 올리기')
+  expect(screen.getByText(/읽기 완료: s1/)).toBeInTheDocument()
+})
+
+test('샘플을 불러오지 못하면 알리고 불러온 파일을 지운다', async () => {
+  answers['POST /api/samples/load'] = () =>
+    Response.json({ left: source('s1', ['일자']), right: source('s2', ['일자']) })
+  answers['POST /api/results'] = () => failure('store_full', 503)
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: '샘플로 체험하기' }))
+
+  expect(await screen.findByText(/store_full 원인/)).toBeInTheDocument()
+  expect(sent('/api/sources/discard')).toEqual([{ source_id: 's1' }, { source_id: 's2' }])
+  expect(screen.getByRole('button', { name: '샘플로 체험하기' })).toBeEnabled()
+})
+
+test('샘플 원본을 내려받을 수 있다', async () => {
+  render(<App />)
+
+  const link = await screen.findByText('장부_샘플.csv')
+  expect(link).toHaveAttribute('href', '/api/samples/bank-ledger/right')
+  expect(link).toHaveAttribute('download', '장부_샘플.csv')
 })
 
 test('끌어다 놓은 파일을 올리고 읽는 중임을 표시한다', async () => {
@@ -446,7 +496,7 @@ test('다시 시작하면 서버에 둔 파일과 결과를 지운다', async ()
   expect(sent('/api/results/discard')).toEqual([{ result_id: 'r1' }])
   expect(sent('/api/sources/discard')).toEqual([{ source_id: 'left' }, { source_id: 'right' }])
   expect(calls.filter(({ path }) => /r1|left|right/.test(path))).toEqual([])
-  expect(await screen.findByRole('button', { name: /통장과 장부/ })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: /^통장과 장부/ })).toBeInTheDocument()
 })
 
 test('서버에 연결할 수 없으면 알리고 다시 시도할 수 있다', async () => {
@@ -457,6 +507,6 @@ test('서버에 연결할 수 없으면 알리고 다시 시도할 수 있다', 
   answers['GET /api/templates'] = () => Response.json(TEMPLATES)
   click('다시 시도')
 
-  expect(await screen.findByRole('button', { name: /통장과 장부/ })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: /^통장과 장부/ })).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
 })

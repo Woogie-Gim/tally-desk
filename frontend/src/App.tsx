@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import {
   discard,
   isExpired,
+  loadSample,
   runCompare,
   suggestSettings,
   toApiError,
@@ -38,6 +39,18 @@ interface Suggested {
 
 const columnNames = (source: SourceInfo) => source.preview.columns.map(({ name }) => name)
 
+function makeRequest(method: Method, left: SourceInfo, right: SourceInfo) {
+  return {
+    left: tableRef(left),
+    right: tableRef(right),
+    mode: method.mode,
+    template_id: method.templateId,
+  }
+}
+
+const makeScope = (method: Method | null, left: SourceInfo | null, right: SourceInfo | null) =>
+  JSON.stringify([method?.mode, method?.templateId, left?.id, right?.id])
+
 export function App() {
   const [step, setStep] = useState(0)
   const [method, setMethod] = useState<Method | null>(null)
@@ -46,6 +59,7 @@ export function App() {
   const [suggested, setSuggested] = useState<Suggested | null>(null)
   const [result, setResult] = useState<ResultInfo | null>(null)
   const [comparing, setComparing] = useState(false)
+  const [trying, setTrying] = useState(false)
   const [error, setError] = useState<ApiError | null>(null)
   const [attempt, setAttempt] = useState(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -58,17 +72,9 @@ export function App() {
     !previewBusy.left &&
     !previewBusy.right
   // 방식, 파일, 시트, 헤더 중 하나라도 바뀌면 열 설정을 새로 맞춤
-  const request =
-    method && left && right
-      ? {
-          left: tableRef(left),
-          right: tableRef(right),
-          mode: method.mode,
-          template_id: method.templateId,
-        }
-      : null
+  const request = method && left && right ? makeRequest(method, left, right) : null
   const requestKey = request && JSON.stringify(request)
-  const scope = JSON.stringify([method?.mode, method?.templateId, left?.id, right?.id])
+  const scope = makeScope(method, left, right)
   const draft = suggested && suggested.key === requestKey ? suggested.draft : null
   const settings = draft && toSettings(draft)
   const reachable = [
@@ -188,6 +194,43 @@ export function App() {
     }
   }
 
+  /** 샘플 한 쌍을 불러와 추천 설정으로 결과까지 진행. 앞 단계로 돌아가 설정을 볼 수 있음 */
+  async function trySample(next: Method) {
+    if (!next.templateId) return
+    setTrying(true)
+    setError(null)
+    let loaded: Record<Side, SourceInfo> | null = null
+    try {
+      loaded = await loadSample(next.templateId)
+      const { left, right } = loaded
+      const request = makeRequest(next, left, right)
+      const settings = await suggestSettings(request)
+      const compared = await runCompare({
+        left: request.left,
+        right: request.right,
+        template_id: request.template_id,
+        settings,
+      })
+      dropSources()
+      setMethod(next)
+      setSources(loaded)
+      setSuggested({
+        key: JSON.stringify(request),
+        scope: makeScope(next, left, right),
+        columns: { left: columnNames(left), right: columnNames(right) },
+        draft: toDraft(settings),
+      })
+      setResult(compared)
+      setStep(4)
+    } catch (caught) {
+      // 하던 작업은 그대로 두고 새로 불러온 샘플만 지움
+      if (loaded) for (const side of SIDES) discard('sources', loaded[side].id)
+      setError(toApiError(caught))
+    } finally {
+      setTrying(false)
+    }
+  }
+
   const labels = method?.labels ?? { left: '왼쪽 파일', right: '오른쪽 파일' }
   const expired = isExpired(error)
   return (
@@ -198,7 +241,7 @@ export function App() {
           <p>엑셀, CSV, 구글시트 두 개를 비교해 변경, 누락, 금액 차이를 찾습니다.</p>
         </div>
         {method && (
-          <button type="button" onClick={restart} disabled={comparing}>
+          <button type="button" onClick={restart} disabled={comparing || trying}>
             처음부터 다시 시작
           </button>
         )}
@@ -212,7 +255,7 @@ export function App() {
                 <button
                   type="button"
                   aria-current={index === step ? 'step' : undefined}
-                  disabled={!reachable[index] || comparing}
+                  disabled={!reachable[index] || comparing || trying}
                   onClick={() => go(index)}
                 >
                   {index + 1}. {name}
@@ -229,6 +272,8 @@ export function App() {
         {step === 0 && (
           <MethodStep
             method={method}
+            disabled={trying}
+            onTry={(next) => void trySample(next)}
             onSelect={(next) => {
               clearResult()
               setMethod(next)
@@ -299,6 +344,7 @@ export function App() {
                 파일 다시 올리기
               </button>
             ) : (
+              step === 3 &&
               !draft && (
                 <button
                   type="button"
@@ -318,6 +364,7 @@ export function App() {
             <strong>설정 확인:</strong> {settings}
           </p>
         )}
+        {trying && <Busy>샘플을 불러와 비교하는 중입니다.</Busy>}
         {comparing && <Busy>비교하는 중입니다. 행이 많으면 시간이 걸릴 수 있습니다.</Busy>}
 
         <div className="actions">
@@ -330,7 +377,7 @@ export function App() {
             <button
               type="button"
               className="primary"
-              disabled={!reachable[step + 1]}
+              disabled={!reachable[step + 1] || trying}
               onClick={() => go(step + 1)}
             >
               다음

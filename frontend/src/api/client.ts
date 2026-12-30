@@ -8,10 +8,13 @@ import type {
   PreviousSettings,
   ResultInfo,
   Settings,
+  Side,
   SourceInfo,
   TableRef,
   Template,
 } from './types'
+
+export type ExportFormat = 'xlsx' | 'csv'
 
 /** 원인과 해결 방법을 함께 담은 오류 */
 export class ApiError extends Error {
@@ -31,7 +34,7 @@ const UNREACHABLE: ErrorBody = {
   solution: '인터넷 연결을 확인하고 잠시 뒤 다시 시도해 주세요.',
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function send(path: string, init?: RequestInit): Promise<Response> {
   let response: Response
   try {
     response = await fetch(`/api${path}`, init)
@@ -44,16 +47,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await response.json().catch(() => null)) as { error?: ErrorBody } | null
     throw new ApiError(body?.error ?? UNREACHABLE)
   }
+  return response
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await send(path, init)
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
-function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  return request<T>(path, {
+function postInit(body: unknown, signal?: AbortSignal): RequestInit {
+  return {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
     signal,
-  })
+  }
+}
+
+function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  return request<T>(path, postInit(body, signal))
 }
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -144,6 +156,34 @@ export function fetchDetail(
   signal?: AbortSignal,
 ): Promise<Detail> {
   return post('/results/detail', { result_id: resultId, issues, index, offset }, signal)
+}
+
+/** 템플릿에 딸린 가상 파일 한 쌍을 올린 것과 같은 상태로 만듦 */
+export function loadSample(templateId: string): Promise<Record<Side, SourceInfo>> {
+  return post('/samples/load', { template_id: templateId })
+}
+
+export function sampleUrl(templateId: string, side: Side): string {
+  return `/api/samples/${templateId}/${side}`
+}
+
+/** 화면의 필터와 관계없이 전체 결과를 파일로 받음 */
+export async function exportResult(
+  resultId: string,
+  format: ExportFormat,
+  includeMatches: boolean,
+): Promise<{ name: string; blob: Blob }> {
+  const body = { result_id: resultId, format, include_matches: includeMatches }
+  const response = await send('/results/export', postInit(body))
+  const encoded = /filename\*=UTF-8''([^;]+)/.exec(
+    response.headers.get('Content-Disposition') ?? '',
+  )?.[1]
+  const name = encoded ? decodeURIComponent(encoded) : `tallydesk.${format}`
+  // 받는 도중 끊기면 연결 오류로 알림
+  const blob = await response.blob().catch(() => {
+    throw new ApiError(UNREACHABLE)
+  })
+  return { name, blob }
 }
 
 export function isExpired(error: ApiError | null): boolean {

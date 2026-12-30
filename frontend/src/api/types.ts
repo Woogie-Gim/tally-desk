@@ -19,6 +19,9 @@ export interface Template {
   // 금액이 두 열일 때 부르는 말. 통장은 입금과 출금, 장부는 차변과 대변
   left_terms: [string, string]
   right_terms: [string, string]
+  // 체험용 샘플 파일 이름. 없으면 null
+  left_sample: string | null
+  right_sample: string | null
 }
 
 export interface ColumnInfo {

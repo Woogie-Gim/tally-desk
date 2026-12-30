@@ -836,3 +836,39 @@ th {
     font-size: 1.25rem;
   }
 }
+
+.template {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.template .card {
+  flex: 1;
+}
+
+.sample {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  font-size: 0.875rem;
+}
+
+.sample summary {
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.sample ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.sample a {
+  overflow-wrap: anywhere;
+}
+
+.export > * {
+  margin: 0 0 8px;
+}
