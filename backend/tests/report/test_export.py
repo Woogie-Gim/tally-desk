@@ -325,3 +325,42 @@ def test_저장하면서_디스크에_임시_파일을_만들지_않는다(
     data = xlsx_file.write_xlsx(payroll, include_matches=True, saved_at=SAVED_AT)
 
     assert data.startswith(b"PK")
+
+
+def test_엑셀과_글자로_적힌_0시_정각은_빼고_실제_시각은_남긴다() -> None:
+    day = ColumnPair("일자", "일자", ColumnKind.DATE)
+    code = ColumnPair("코드", "코드", ColumnKind.CODE)
+    values = [
+        dt.datetime(2026, 1, 5),
+        dt.datetime(2026, 1, 5, 0, 0, 0, 400),
+        "2026-01-05 00:00:00",
+        "2026.1.5 0:00",
+        dt.datetime(2026, 1, 5, 9, 30),
+        "2026-01-05 00:00:01",
+        "46027.5",
+    ]
+    left = table("코드 일자", *((f"A{i}", value) for i, value in enumerate(values)))
+    report = make_report(
+        left, table("코드 일자", ("B", "x")), CompareSettings(CompareMode.CHANGES, (code,), (day,))
+    )
+
+    cells = [row[2] for row in read_xlsx(report)["왼쪽에만 있음"].iter_rows(min_row=2)]
+    assert [cell.number_format for cell in cells] == [
+        *["yyyy-mm-dd"] * 4,
+        *["yyyy-mm-dd hh:mm:ss"] * 3,
+    ]
+    assert [row["일자 (왼쪽)"] for row in read_csv(report)][:-1] == [
+        *["2026-01-05"] * 4,
+        "2026-01-05 09:30:00",
+        "2026-01-05 00:00:01",
+        "2026-01-05 12:00:00",
+    ]
+
+
+def test_긴_이유와_낱말은_필요한_줄만큼_높이를_잡는다() -> None:
+    count = xlsx_file._count_lines
+    assert count("", 12) == count("가나다라마", 12) == 1
+    # 낱말을 나누지 않으므로 글자 수만으로 센 것보다 많아짐
+    assert count("가나다 가나다 가나다", 12) == 3
+    assert count("가" * 11, 12) == 3
+    assert count("가\n나", 12) == 2

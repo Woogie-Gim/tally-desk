@@ -16,6 +16,7 @@ _CUT_MARK = " (이하 생략)"
 # 이 글자로 시작하면 엑셀이 수식으로 볼 수 있음. 전각은 한글 엑셀에서 반각처럼 풀릴 수 있음
 FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
 _NEGATIVE_NUMBER = re.compile(r"-(\d+|\d{1,3}(,\d{3})+)(\.\d+)?")
+_SERIAL_TIME = re.compile(r"\d{5}(\.\d+)")
 _CLOCK = re.compile(r"(\d{1,2}):(\d{2})(?::(\d{2}))?")
 
 
@@ -45,16 +46,29 @@ def typed_value(value: CellValue, kind: ColumnKind, normal: NormalValue) -> Cell
         return normal
     if kind is ColumnKind.DATE and isinstance(normal, dt.date):
         time = value.time() if isinstance(value, dt.datetime) else _find_time(cell_to_text(value))
-        return dt.datetime.combine(normal, time) if time else normal
+        return _join_time(normal, time)
     # 종류를 정하지 않은 열의 엑셀 숫자와 날짜는 그대로 둠
+    if kind is ColumnKind.TEXT and isinstance(value, dt.datetime):
+        return _join_time(value.date(), value.time())
     if kind is ColumnKind.TEXT and isinstance(value, Decimal | dt.date):
-        is_midnight = isinstance(value, dt.datetime) and value.time() == dt.time()
-        return value.date() if is_midnight else value
+        return value
     return cell_to_text(value)
+
+
+def _join_time(date: dt.date, time: dt.time | None) -> dt.date:
+    """0시 정각은 시각이 없는 날짜로 봄. 초보다 작은 값은 표시하지 않으므로 버림."""
+    # 0시도 참으로 치므로 값을 직접 견줌
+    if time is None or time.replace(microsecond=0) == dt.time():
+        return date
+    return dt.datetime.combine(date, time)
 
 
 def _find_time(text: str) -> dt.time | None:
     """날짜와 함께 적힌 시각을 잃지 않게 찾음."""
+    if found := _SERIAL_TIME.fullmatch(text.strip()):
+        # 서식 없는 엑셀 날짜는 소수 부분이 하루 중 시각
+        seconds = min(round(Decimal(found[1]) * 86_400), 86_399)
+        return dt.time(seconds // 3600, seconds // 60 % 60, seconds % 60)
     if not (found := _CLOCK.search(text)):
         return None
     try:

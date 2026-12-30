@@ -1,13 +1,17 @@
 """샘플의 예상 건수와 금액. 비교 엔진으로 얻지 않고 샘플을 설계할 때 손으로 정한 값."""
 
+import datetime as dt
 import io
 import re
+from itertools import pairwise
+from math import ceil
 
 import pytest
 from api_helpers import upload
 from export_helpers import parse_csv, records, summary_values
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
+from openpyxl.workbook import Workbook
 
 from app.templates import all_templates
 from scripts.make_samples import MAKERS, SAMPLES, make_all
@@ -136,6 +140,109 @@ def test_급여_변경_시트의_차이를_더하면_미리_정한_값이_된다
     assert [row["사번"] for row in rows] == [
         "000004", "000009", "000013", "000017", "000020", "000024",
     ]  # fmt: skip
+
+
+def load_saved(client: TestClient, template_id: str) -> tuple[dict, Workbook, list[dict[str, str]]]:
+    result = run_sample(client, template_id)
+    body = {"result_id": result["id"], "include_matches": True}
+    xlsx = client.post("/api/results/export", json={**body, "format": "xlsx"})
+    text = client.post("/api/results/export", json={**body, "format": "csv"})
+    return result, load_workbook(io.BytesIO(xlsx.content)), parse_csv(text.content)
+
+
+@pytest.mark.parametrize("template_id", MAKERS)
+def test_샘플의_0시_날짜는_날짜만_실제_시각은_시각까지_보여준다(
+    client: TestClient, template_id: str
+) -> None:
+    result, book, rows = load_saved(client, template_id)
+    body = {"result_id": result["id"], "query": {"categories": list(CATEGORIES)}}
+    screen = client.post("/api/results/items", json=body).text
+
+    assert "00:00:00" not in screen
+    assert not [value for row in rows for value in row.values() if "00:00:00" in value]
+    timed = []
+    for sheet in book.worksheets:
+        for cell in (cell for row in sheet.iter_rows() for cell in row):
+            assert "00:00:00" not in (cell.value if isinstance(cell.value, str) else "")
+            if cell.is_date:
+                has_time = cell.value.time() != dt.time()
+                timed += [cell] if has_time and sheet.title != "요약" else []
+                shown = "yyyy-mm-dd hh:mm:ss" if has_time else "yyyy-mm-dd"
+                assert cell.number_format == shown
+    # 제출일시에만 실제 시각이 있음
+    assert bool(timed) == (template_id == "applicants-submitters")
+
+
+@pytest.mark.parametrize("template_id", MAKERS)
+def test_샘플의_이유는_줄을_바꾸고_요약은_세로_한_쪽에_맞춘다(
+    client: TestClient, template_id: str
+) -> None:
+    _, book, _ = load_saved(client, template_id)
+
+    for name in {"확인 필요", "데이터 문제"} & set(book.sheetnames):
+        sheet = book[name]
+        assert sheet["B1"].value == "이유"
+        width = sheet.column_dimensions["B"].width
+        for row in range(2, sheet.max_row + 1):
+            cell = sheet.cell(row, 2)
+            needed = sum(2 if ord(char) > 0x1100 else 1 for char in cell.value) / (width - 4)
+            assert cell.alignment.wrap_text
+            assert sheet.row_dimensions[row].height >= ceil(needed) * 16
+    summary = book["요약"]
+    assert summary.page_setup.orientation == "portrait"
+    assert summary.sheet_properties.pageSetUpPr.fitToPage
+    # 저장 파일에 없으면 엑셀 기본값인 한 쪽
+    assert (summary.page_setup.fitToWidth or 1, summary.page_setup.fitToHeight or 1) == (1, 1)
+    values = [cell for cell in summary["B"] if isinstance(cell.value, int | float | dt.datetime)]
+    assert len(values) > 5
+    assert {cell.alignment.horizontal for cell in values} == {"left"}
+
+
+@pytest.mark.parametrize("template_id", MAKERS)
+def test_샘플의_요약은_확인할_건수만_눈에_띄게_한다(client: TestClient, template_id: str) -> None:
+    result, book, _ = load_saved(client, template_id)
+    _, _, left, right, review, issues, _ = COUNTS[template_id]
+    names = result["categories"]
+    expected = {
+        name
+        for name, count in (
+            (names["left_only"], left),
+            (names["right_only"], right),
+            (names["review"], review),
+            ("데이터 문제 (전체에 넣지 않음)", issues),
+        )
+        if count
+    }
+
+    marked = [row for row in book["요약"].iter_rows() if row[0].fill.fgColor.rgb == "FFFCE4D6"]
+
+    assert {row[0].value for row in marked} == expected
+    assert all(cell.font.bold for row in marked for cell in row)
+
+
+@pytest.mark.parametrize("template_id", MAKERS)
+def test_샘플의_숫자와_날짜_오른쪽_글자는_들여쓴다(client: TestClient, template_id: str) -> None:
+    _, book, _ = load_saved(client, template_id)
+
+    checked = 0
+    for sheet in book.worksheets[1:]:
+        for row in sheet.iter_rows(min_row=2):
+            for before, cell in pairwise(row):
+                if before.data_type in ("n", "d") and before.value is not None:
+                    if cell.data_type == "s":
+                        checked += 1
+                        assert cell.alignment.indent == 1, (sheet.title, cell.coordinate)
+    assert checked
+
+
+def test_샘플의_그_밖의_값도_금액에_쉼표를_넣는다(client: TestClient) -> None:
+    _, book, rows = load_saved(client, "bank-ledger")
+
+    notes = [row["그 밖의 값"] for row in records(book["확인 필요"])]
+    assert notes[0] == "잔액: 14,654,250, 거래점: 가상지점"
+    # 전표번호는 금액이 아니라 앞자리 0을 지킴
+    assert notes[2] == "전표번호: 0027"
+    assert notes[0] in [row["그 밖의 값"] for row in rows]
 
 
 def cells(data: bytes) -> list:

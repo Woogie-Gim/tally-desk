@@ -21,7 +21,7 @@ from app.compare.money import item_amounts, money_columns
 from app.compare.rate import ChangeRate, change_rate
 from app.compare.settings import CompareSettings
 from app.compare.similarity import partner_name_key
-from app.normalize import ColumnKind, NormalValue, normalize_value, unify_width
+from app.normalize import ColumnKind, NormalValue, drop_midnight, normalize_value, unify_width
 from app.table import CellValue, Row, Table, cell_to_text, is_blank
 
 # 사람이 먼저 봐야 하는 순서
@@ -198,7 +198,12 @@ class ResultView:
             row, index, side = self._left.rows[entry.left_rows[0]], self._left_index, 0
         else:
             row, index, side = self._right.rows[entry.right_rows[0]], self._right_index, 1
-        texts = [cell_to_text(row.values[index[names[side]]]) for names in self._keys]
+        texts = [
+            self.date_text(
+                cell_to_text(row.values[index[names[side]]]), self.column_kinds[side][names[side]]
+            )
+            for names in self._keys
+        ]
         return " / ".join(text for text in texts if text.strip())
 
     def other_values(
@@ -247,6 +252,12 @@ class ResultView:
                 }
             )
         return result[0], result[1]
+
+    def date_text(self, text: str, kind: ColumnKind) -> str:
+        """날짜로 비교한 값이면 0시 정각을 뺌. 글자로 비교한 값은 다르게 보여야 해서 그대로 둠."""
+        return (
+            drop_midnight(text) if kind is ColumnKind.DATE and self._settings.rules.date else text
+        )
 
     def normalize(self, value: CellValue, kind: ColumnKind, side: int) -> NormalValue:
         table = self._right if side else self._left

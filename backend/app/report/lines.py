@@ -1,6 +1,6 @@
 """상세 표에서 한 줄씩 보여줄 값. 금액은 천 단위 쉼표를 붙인 글자로 만듦."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 from app.compare.models import AmountPair, Category, DataIssue, ResultItem
@@ -91,8 +91,18 @@ def item_lines(
         line = _raw_line(field, entry.day_diff)
         if field.kind is ColumnKind.AMOUNT:
             line = _with_numbers(line, field, view, names)
+        elif field.kind is ColumnKind.DATE:
+            line = _with_dates(line, view)
         lines.append(line)
     return lines
+
+
+def _with_dates(line: DisplayLine, view: ResultView) -> DisplayLine:
+    before, after = (view.date_text(text, ColumnKind.DATE) for text in (line.before, line.after))
+    # 줄이고 나면 양쪽이 같아 보일 수 있어 원본 표기를 남김
+    hidden = before == after and line.status is FieldStatus.NOTATION
+    note = f"원본 표기: {line.before} / {line.after}" if hidden else line.note
+    return replace(line, before=before, after=after, note=note)
 
 
 def _with_numbers(
@@ -136,7 +146,7 @@ def _one_sided_lines(view: ResultView, entry: ResultItem) -> list[DisplayLine]:
         return [DisplayLine("합계", numeric=True, **{slot: format_number(amount)})]
     lines = []
     for name, kind, value in view.other_values(entry, _OTHER_VALUES):
-        text = cell_to_text(value)
+        text = view.date_text(cell_to_text(value), kind)
         number = view.normalize(value, kind, side)
         numeric = kind is ColumnKind.AMOUNT
         if numeric and isinstance(number, Decimal):

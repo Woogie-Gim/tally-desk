@@ -16,10 +16,11 @@ from app.compare.rate import change_rate
 from app.compare.view import PRIORITY
 from app.normalize import ColumnKind
 from app.report.cells import Cell, Changed, Percent, typed_value
+from app.report.lines import format_number
 from app.report.model import Report
 from app.report.names import ISSUE_NAME, MODE_CATEGORIES, unique_sheet_names
 from app.report.texts import RATE_PROBLEMS, reason_of
-from app.table import Row, Table, cell_to_text, is_blank
+from app.table import CellValue, Row, Table, cell_to_text, is_blank
 
 # 묶음에 든 행 번호를 한 칸에 적는 최대 개수
 _MAX_ROW_NUMBERS = 200
@@ -37,6 +38,8 @@ class ReportTable:
     row_count: int
     # 한 번만 읽을 수 있음
     rows: Iterator[list[Cell]] = field(repr=False)
+    # 문장이 길어 줄을 바꿔 보여줄 열의 위치
+    wrapped: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,14 +111,24 @@ class _Reader:
         if numbers and bool(plus) != bool(minus):
             return plus - minus
         row = self.row(side, position)
-        texts = [(name, cell_to_text(row.values[self.index[side][name]])) for name in names]
+        texts = [
+            (name, self._text(side, name, row.values[self.index[side][name]])) for name in names
+        ]
         return ", ".join(f"{name} {text}" for name, text in texts if text.strip()) or None
+
+    def _text(self, side: int, name: str, value: CellValue) -> str:
+        """한 칸에 이어 적을 글자. 따로 둔 열과 같은 기준으로 금액과 날짜를 다듬음."""
+        kind = self.kinds[side][name]
+        cell = typed_value(value, kind, self.report.view.normalize(value, kind, side))
+        if kind is ColumnKind.AMOUNT and isinstance(cell, Decimal):
+            return format_number(cell)
+        return cell_to_text(cell)
 
     def others(self, side: int, position: int, used: set[str]) -> str | None:
         """따로 열을 두지 않은 값을 한 칸에 모음."""
         values = self.row(side, position).values
         texts = [
-            f"{name}: {cell_to_text(value)}"
+            f"{name}: {self._text(side, name, value)}"
             for name, value in zip(self.tables[side].columns, values, strict=True)
             if name not in used and not is_blank(value)
         ]
@@ -192,8 +205,10 @@ def build_tables(report: Report, *, include_matches: bool) -> list[ReportTable]:
 
 def _build(reader: _Reader, category: Category | str, items: list, name: str) -> ReportTable:
     row_count = len(items)
+    wrapped = None
     if category in (Category.REVIEW, ISSUE_NAME):
         columns, rows = _grouped_rows(reader, items)
+        wrapped = columns.index("이유")
         row_count = sum(len(item.left_rows) + len(item.right_rows) for item in items)
     elif category in (Category.LEFT_ONLY, Category.RIGHT_ONLY):
         columns, rows = _one_sided_rows(reader, items)
@@ -206,7 +221,7 @@ def _build(reader: _Reader, category: Category | str, items: list, name: str) ->
         }[reader.report.settings.mode]
         columns, rows = build(reader, items)
     found = category if isinstance(category, Category) else None
-    return ReportTable(name, found, len(items), tuple(columns), row_count, rows)
+    return ReportTable(name, found, len(items), tuple(columns), row_count, rows, wrapped)
 
 
 def _changes_rows(reader: _Reader, items: list[ResultItem]) -> tuple[list[str], Iterator]:

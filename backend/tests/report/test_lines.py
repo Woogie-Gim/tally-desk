@@ -82,3 +82,18 @@ def test_입금과_출금은_부호_대신_파일의_말로_표시한다() -> No
     assert (amount.before, amount.after) == ("출금 2,000", "대변 2,000")
     assert amount.status is FieldStatus.NOTATION
     assert bank_only[0] == DisplayLine("입금", before="70", numeric=True)
+
+
+def test_표에서는_0시_정각을_빼고_원본_표기를_알린다() -> None:
+    day = ColumnPair("일자", "일자", ColumnKind.DATE)
+    left = table("코드 일자", ("A", "2026-01-05 00:00:00"), ("B", "2026-01-05 00:00:00"))
+    right = table("코드 일자", ("A", "2026-01-05"), ("B", "2026-01-06 09:30"))
+    settings = CompareSettings(CompareMode.CHANGES, (KEY,), (day,))
+    names = make_names(settings.mode, None, "가", "나")
+
+    view, lines = all_lines(settings, left, right, names)
+    shown = {view.key_text(view.entry(False, index)): line for index, (line,) in enumerate(lines)}
+
+    assert (shown["A"].before, shown["A"].after) == ("2026-01-05", "2026-01-05")
+    assert shown["A"].note == "원본 표기: 2026-01-05 00:00:00 / 2026-01-05"
+    assert (shown["B"].before, shown["B"].after) == ("2026-01-05", "2026-01-06 09:30")

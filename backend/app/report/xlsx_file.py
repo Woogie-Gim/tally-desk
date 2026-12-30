@@ -3,12 +3,14 @@
 import datetime as dt
 import io
 from decimal import Decimal
+from itertools import chain, islice
 from unicodedata import east_asian_width
 
 import xlsxwriter
 from xlsxwriter.format import Format
 from xlsxwriter.worksheet import Worksheet
 
+from app.compare.models import Category
 from app.errors import UserError
 from app.report.cells import FORMULA_STARTS, Cell, Changed, Percent, clean_text
 from app.report.model import Report, SourceNote
@@ -26,6 +28,10 @@ _FIRST_DATE = dt.date(1900, 3, 1)
 _MAX_DIGITS = 15
 _MIN_WIDTH, _MAX_WIDTH = 8, 45
 _WIDTH_SAMPLE = 200
+# 문장 열의 너비와 글자 한 줄의 높이
+_REASON_WIDTH = 45
+_LINE_HEIGHT = 17
+_SUMMARY_WIDTHS = (34, 46, 40)
 
 _BASE = {"font_name": "맑은 고딕", "font_size": 10, "valign": "top"}
 _HEADER = {
@@ -44,7 +50,22 @@ _STYLES = {
     "title": {"bold": True, "font_size": 16},
     "section": {"bold": True, "bg_color": "#E6EEF6"},
     "wrap": {"text_wrap": True},
+    # 오른쪽에 붙는 숫자나 날짜 옆의 글자
+    "indent": {"indent": 1},
+    "summary": {"text_wrap": True, "align": "left"},
+    # 사람이 확인해야 하는 건수
+    "alert": {
+        "text_wrap": True,
+        "align": "left",
+        "bold": True,
+        "bg_color": "#FCE4D6",
+        "font_color": "#9C2A00",
+    },
 }
+
+
+# 요약에서 눈에 띄게 표시할 분류
+_TO_CHECK = (Category.LEFT_ONLY, Category.RIGHT_ONLY, Category.REVIEW)
 
 
 class ExportTooLargeError(UserError):
@@ -64,7 +85,10 @@ class _Writer:
     def format(self, style: str = "", number: str = "", *, quote: bool = False) -> Format:
         key = (style, number, quote)
         if key not in self._formats:
-            options = {**_BASE, **(_HEADER if style == "header" else _STYLES.get(style, {}))}
+            options = {**_BASE, **_HEADER} if style.startswith("header") else {**_BASE}
+            # 바뀐 칸이면서 들여쓰는 칸처럼 여러 모양을 함께 쓸 수 있음
+            for name in style.split():
+                options |= _STYLES.get(name, {})
             if number:
                 options["num_format"] = number
             # 칸을 고쳐 다시 입력해도 수식으로 바뀌지 않게 함
@@ -76,7 +100,8 @@ class _Writer:
     def cell(self, sheet: Worksheet, row: int, column: int, value: Cell, style: str = "") -> None:
         match value:
             case Changed(inner, is_new):
-                self.cell(sheet, row, column, inner, "after" if is_new else "before")
+                shown = f"{'after' if is_new else 'before'} {style}".strip()
+                self.cell(sheet, row, column, inner, shown)
             case None:
                 if style:
                     sheet.write_blank(row, column, None, self.format(style))
@@ -132,8 +157,6 @@ def write_xlsx(report: Report, *, include_matches: bool, saved_at: dt.datetime) 
 
 def _set_print(sheet: Worksheet, title: str) -> None:
     sheet.set_paper(9)
-    sheet.set_landscape()
-    sheet.fit_to_pages(1, 0)
     sheet.set_margins(left=0.4, right=0.4, top=0.7, bottom=0.6)
     # &는 머리글에서 명령이라 두 번 적음
     sheet.set_header(f"&L{title.replace('&', '&&')}")
@@ -142,28 +165,71 @@ def _set_print(sheet: Worksheet, title: str) -> None:
 
 def _write_table(book: xlsxwriter.Workbook, writer: _Writer, table: ReportTable) -> None:
     sheet = book.add_worksheet(table.name)
-    widths = [_text_width(name) for name in table.columns]
-    header = writer.format("header")
+    # 앞의 행으로 열 너비와 들여쓸 열을 정한 뒤 처음부터 씀
+    sample = list(islice(table.rows, _WIDTH_SAMPLE))
+    right_aligned = [any(map(_is_right_aligned, cells)) for cells in zip(*sample, strict=True)]
+    indented = [False, *right_aligned[:-1]]
+
+    widths = []
     for column, name in enumerate(table.columns):
-        sheet.write_string(0, column, clean_text(name), header)
-    for row, cells in enumerate(table.rows, start=1):
-        for column, cell in enumerate(cells):
-            writer.cell(sheet, row, column, cell)
-            if row <= _WIDTH_SAMPLE:
-                widths[column] = max(widths[column], _cell_width(cell))
-    for column, width in enumerate(widths):
+        longest = max(_text_width(name), *(_cell_width(cells[column]) for cells in sample))
         # 자동 필터 단추가 제목을 가리지 않게 여유를 둠
-        sheet.set_column(column, column, min(_MAX_WIDTH, max(_MIN_WIDTH, width + 3)))
+        width = min(_MAX_WIDTH, max(_MIN_WIDTH, longest + 3 + indented[column]))
+        widths.append(_REASON_WIDTH if column == table.wrapped else width)
+        sheet.set_column(column, column, widths[-1])
+        style = "header indent" if indented[column] and not right_aligned[column] else "header"
+        sheet.write_string(0, column, clean_text(name), writer.format(style))
+
+    for row, cells in enumerate(chain(sample, table.rows), start=1):
+        for column, cell in enumerate(cells):
+            styles = []
+            if indented[column] and not _is_right_aligned(cell):
+                styles.append("indent")
+            if column == table.wrapped:
+                styles.append("wrap")
+                lines = _count_lines(cell or "", widths[column] - indented[column] * 2)
+                sheet.set_row(row, lines * _LINE_HEIGHT)
+            writer.cell(sheet, row, column, cell, " ".join(styles) if cell is not None else "")
     sheet.set_row(0, 30)
     sheet.freeze_panes(1, 0)
     sheet.autofilter(0, 0, table.row_count, len(table.columns) - 1)
     sheet.repeat_rows(0)
+    sheet.set_landscape()
+    sheet.fit_to_pages(1, 0)
     _set_print(sheet, table.name)
+
+
+def _is_right_aligned(cell: Cell) -> bool:
+    """엑셀이 오른쪽에 붙여 보여주는 숫자와 날짜인지 여부."""
+    value = cell.value if isinstance(cell, Changed) else cell
+    return isinstance(value, int | Decimal | dt.date | Percent)
+
+
+def _count_lines(text: str, width: int) -> int:
+    """낱말 단위로 줄을 바꿨을 때의 줄 수. 글꼴 차이로 잘리지 않게 두 칸 여유를 둠."""
+    room = width - 2
+    count = 0
+    for paragraph in text.split("\n"):
+        count += 1
+        used = 0
+        for word in paragraph.split(" "):
+            size = _full_width(word)
+            if used and used + 1 + size > room:
+                count += 1
+                used = 0
+            # 한 줄보다 긴 낱말은 글자 단위로 나뉨
+            count += max(0, size - 1) // room
+            used = used + 1 + size if used else (size - 1) % room + 1 if size else 0
+    return count
+
+
+def _full_width(text: str) -> int:
+    return sum(2 if east_asian_width(char) in "WF" else 1 for char in text)
 
 
 def _text_width(text: str) -> int:
     longest = max(text.split("\n"), key=len, default="")
-    return sum(2 if east_asian_width(char) in "WF" else 1 for char in longest[:_MAX_WIDTH])
+    return _full_width(longest[:_MAX_WIDTH])
 
 
 def _cell_width(cell: Cell) -> int:
@@ -194,9 +260,8 @@ def _write_summary(
     include_matches: bool,
 ) -> None:
     sheet = book.add_worksheet("요약")
-    sheet.set_column(0, 0, 34)
-    sheet.set_column(1, 1, 46)
-    sheet.set_column(2, 2, 40)
+    for column, width in enumerate(_SUMMARY_WIDTHS):
+        sheet.set_column(column, column, width)
     writer.cell(sheet, 0, 0, f"{report.names.title} 비교 결과", "title")
     row = 2
 
@@ -207,10 +272,14 @@ def _write_summary(
             writer.cell(sheet, row, column, title, "section")
         row += 1
 
-    def line(*cells: Cell) -> None:
+    def line(*cells: Cell, alert: bool = False) -> None:
         nonlocal row
+        lines = 1
         for column, cell in enumerate(cells):
-            writer.cell(sheet, row, column, cell, "wrap" if isinstance(cell, str) else "")
+            writer.cell(sheet, row, column, cell, "alert" if alert else "summary")
+            if isinstance(cell, str):
+                lines = max(lines, _count_lines(cell, _SUMMARY_WIDTHS[column]))
+        sheet.set_row(row, lines * _LINE_HEIGHT)
         row += 1
 
     summary, names = report.summary, report.names
@@ -235,7 +304,7 @@ def _write_summary(
         found = sheets.get(category)
         if found is None:
             found = "0건이라 만들지 않음" if count == 0 else "저장할 때 제외함"
-        line(names.categories[category], count, found)
+        line(names.categories[category], count, found, alert=count > 0 and category in _TO_CHECK)
     if summary.partner_mismatches:
         line("일치 중 거래처명 다름", summary.partner_mismatches)
     issues = len(report.result.issues)
@@ -243,6 +312,7 @@ def _write_summary(
         f"{ISSUE_NAME} (전체에 넣지 않음)",
         issues,
         f"{ISSUE_NAME} 시트, 원본 {summary.issue_rows:,}행" if issues else "없음",
+        alert=issues > 0,
     )
 
     for totals in report.money:
@@ -258,6 +328,9 @@ def _write_summary(
         line("확인 필요와 데이터 문제는 금액 합계에 넣지 않았습니다.")
     if not include_matches:
         line("일치 항목은 이 파일에 넣지 않았습니다.")
+    # 한 쪽에 모두 보이게 세로로 맞춤
+    sheet.set_portrait()
+    sheet.fit_to_pages(1, 1)
     _set_print(sheet, "요약")
 
 

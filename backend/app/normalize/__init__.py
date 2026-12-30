@@ -4,7 +4,7 @@ import datetime as dt
 from decimal import Decimal
 
 from app.normalize.amount import parse_amount
-from app.normalize.date import parse_date
+from app.normalize.date import drop_midnight, parse_date
 from app.normalize.rules import DEFAULT_RULES, ColumnKind, NormalizeRules
 from app.normalize.text import (
     is_dash,
@@ -21,6 +21,7 @@ __all__ = [
     "ColumnKind",
     "NormalValue",
     "NormalizeRules",
+    "drop_midnight",
     "normalize_value",
     "parse_amount",
     "parse_date",
