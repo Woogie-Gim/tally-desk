@@ -14,6 +14,7 @@ logger = logging.getLogger("tallydesk")
 # 나머지 사용자 오류는 422
 _STATUS_CODES = {
     ReadErrorCode.FILE_TOO_LARGE: 413,
+    "export_too_large": 413,
     "not_found": 404,
     "expired": 410,
     "store_full": 503,

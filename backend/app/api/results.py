@@ -1,10 +1,13 @@
 """보관 중인 결과를 필요한 만큼 나눠 조회. ID와 검색어는 접속 로그에 남지 않게 본문으로 받음."""
 
+import datetime as dt
 import threading
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field
+from typing import Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
 from app.api.state import AppState, State
@@ -12,15 +15,16 @@ from app.compare.columns import column_name_key
 from app.compare.models import (
     Category,
     CompareMode,
-    CompareResult,
     ResultItem,
 )
 from app.compare.money import MoneyTotals
-from app.compare.summary import Summary
 from app.compare.view import FieldStatus, ResultView, SortKey, ViewQuery
+from app.report.csv_file import write_csv
 from app.report.lines import DisplayLine, field_lines, item_lines
-from app.report.names import ReportNames, money_lines, money_name, money_word, side_columns
+from app.report.model import KST, Report, file_name
+from app.report.names import money_lines, money_name, money_word, side_columns
 from app.report.texts import reason_of
+from app.report.xlsx_file import write_xlsx
 from app.store import NotFoundError
 from app.table import Sheet, Table, cell_to_text
 from app.templates import default_names
@@ -30,6 +34,11 @@ MAX_PAGE_SIZE = 200
 DETAIL_ROWS = 100
 # 스크롤하며 쪽을 넘길 때 다시 고르고 정렬하지 않도록 기억하는 조건 수
 MAX_CACHED_VIEWS = 4
+
+_MEDIA_TYPES = {
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "csv": "text/csv; charset=utf-8",
+}
 
 router = APIRouter(prefix="/results", tags=["결과"])
 
@@ -54,16 +63,9 @@ class ViewCache:
 
 @dataclass(frozen=True, slots=True)
 class StoredResult:
-    left: Table
-    right: Table
+    report: Report
     # 표가 시트의 값을 함께 쓰므로 보관량을 셀 때 같은 시트로 세려고 잡아둠
     sheets: tuple[Sheet, Sheet]
-    result: CompareResult
-    summary: Summary
-    names: ReportNames
-    money: tuple[MoneyTotals, ...]
-    value_columns: tuple[tuple[str, str], ...]
-    view: ResultView
     cache: ViewCache = field(default_factory=ViewCache)
 
 
@@ -178,6 +180,11 @@ class DetailRequest(ResultRef):
     offset: int = Field(default=0, ge=0)
 
 
+class ExportRequest(ResultRef):
+    format: Literal["xlsx", "csv"]
+    include_matches: bool = False
+
+
 class RowModel(BaseModel):
     number: int
     values: list[str]
@@ -213,24 +220,48 @@ async def get_detail(body: DetailRequest, state: State) -> Detail:
     return await state.worker.run(_detail, stored, body)
 
 
+@router.post("/export")
+async def export_result(body: ExportRequest, state: State) -> Response:
+    """화면의 필터와 관계없이 전체 결과를 파일로 만듦."""
+    report = state.store.get(body.result_id, StoredResult).report
+    now = dt.datetime.now(KST)
+    content = await state.worker.run(_export, report, body, now)
+    name = quote(file_name(report, body.format, now))
+    return Response(
+        content,
+        media_type=_MEDIA_TYPES[body.format],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{name}",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @router.post("/discard", status_code=204)
 async def discard_result(body: ResultRef, state: State) -> None:
     state.store.delete(body.result_id)
 
 
+def _export(report: Report, body: ExportRequest, now: dt.datetime) -> bytes:
+    if body.format == "csv":
+        return write_csv(report, include_matches=body.include_matches)
+    return write_xlsx(report, include_matches=body.include_matches, saved_at=now)
+
+
 def result_info(state: AppState, result_id: str) -> ResultInfo:
     stored = state.store.get(result_id, StoredResult)
-    summary = stored.summary
+    report = stored.report
+    summary, names = report.summary, report.names
     return ResultInfo(
         id=result_id,
-        mode=stored.result.mode,
-        names=ColumnNamesModel(left=stored.names.left, right=stored.names.right),
-        categories=stored.names.categories,
+        mode=report.settings.mode,
+        names=ColumnNamesModel(left=names.left, right=names.right),
+        categories=names.categories,
         summary=SummaryModel(
             total=summary.total,
             counts=summary.counts,
             issue_rows=summary.issue_rows,
-            issues=len(stored.result.issues),
+            issues=len(report.result.issues),
             left_rows=summary.left_rows,
             right_rows=summary.right_rows,
             partner_mismatches=summary.partner_mismatches,
@@ -243,15 +274,17 @@ def result_info(state: AppState, result_id: str) -> ResultInfo:
                     MoneyLineModel(
                         label=line.label, value=cell_to_text(line.value), signed=line.signed
                     )
-                    for line in money_lines(totals, stored.names)
+                    for line in money_lines(totals, names)
                 ],
                 unknown=totals.unknown,
             )
-            for totals in stored.money
+            for totals in report.money
         ],
-        main_money=_main_money(stored.money),
+        main_money=_main_money(report.money),
         value_columns=[
-            ColumnNamesModel(left=left, right=right) for left, right in stored.value_columns
+            ColumnNamesModel(left=pair.left, right=pair.right)
+            for pair in report.settings.value_pairs
+            if report.settings.mode is CompareMode.CHANGES
         ],
         expires_in=state.store.seconds_left(result_id),
     )
@@ -276,7 +309,7 @@ def _numbers(table: Table, rows: tuple[int, ...]) -> list[int]:
 
 def _item_page(stored: StoredResult, body: ItemsRequest) -> ItemPage:
     query = body.query.to_engine()
-    found = stored.cache.select(stored.view, query)
+    found = stored.cache.select(stored.report.view, query)
     return ItemPage(
         total=len(found),
         items=[
@@ -286,7 +319,8 @@ def _item_page(stored: StoredResult, body: ItemsRequest) -> ItemPage:
 
 
 def _item(stored: StoredResult, query: ViewQuery, index: int) -> ItemModel:
-    view = stored.view
+    report = stored.report
+    view = report.view
     entry = view.entry(query.issues, index)
     is_item = isinstance(entry, ResultItem)
     return ItemModel(
@@ -295,11 +329,11 @@ def _item(stored: StoredResult, query: ViewQuery, index: int) -> ItemModel:
         reason=reason_of(entry),
         partner_mismatch=is_item and entry.partner_mismatch,
         key=view.key_text(entry),
-        left_numbers=_numbers(stored.left, entry.left_rows),
-        right_numbers=_numbers(stored.right, entry.right_rows),
+        left_numbers=_numbers(report.left, entry.left_rows),
+        right_numbers=_numbers(report.right, entry.right_rows),
         left_count=len(entry.left_rows),
         right_count=len(entry.right_rows),
-        lines=_lines(item_lines(view, entry, stored.names)),
+        lines=_lines(item_lines(view, entry, report.names)),
     )
 
 
@@ -318,11 +352,12 @@ def _side_rows(table: Table, rows: tuple[int, ...], offset: int) -> SideRows:
 
 
 def _detail(stored: StoredResult, body: DetailRequest) -> Detail:
-    entry = stored.view.entry(body.issues, body.index)
+    report = stored.report
+    entry = report.view.entry(body.issues, body.index)
     if entry is None:
         raise NotFoundError
     return Detail(
-        fields=_lines(field_lines(stored.view.fields(entry))),
-        left=_side_rows(stored.left, entry.left_rows, body.offset),
-        right=_side_rows(stored.right, entry.right_rows, body.offset),
+        fields=_lines(field_lines(report.view.fields(entry))),
+        left=_side_rows(report.left, entry.left_rows, body.offset),
+        right=_side_rows(report.right, entry.right_rows, body.offset),
     )

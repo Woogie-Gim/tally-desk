@@ -1,16 +1,11 @@
 import logging
-import threading
-import time
 from urllib.parse import quote
 
-import httpx2
 import pytest
-import uvicorn
-from api_helpers import upload
+from api_helpers import live_server, upload
 from fastapi.testclient import TestClient
 
 from app.compare.models import Category
-from app.main import create_app
 from app.store import MemoryStore
 
 KEY = {"left": "코드", "right": "코드", "kind": "code"}
@@ -145,36 +140,25 @@ def test_묶음을_펼치면_원본_행을_나눠_돌려준다(client: TestClien
 def test_접속_로그에_ID와_검색어와_파일_이름이_남지_않는다(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # 실제 접속 로그를 보려고 uvicorn을 띄움. log_config가 없으면 기록이 caplog로 전달됨
-    server = uvicorn.Server(
-        uvicorn.Config(create_app(MemoryStore(10**8)), port=0, log_config=None, log_level="debug")
-    )
-    thread = threading.Thread(target=server.run)
-    with caplog.at_level(logging.DEBUG):
-        thread.start()
-        try:
-            deadline = time.monotonic() + 10
-            while not server.started:
-                assert time.monotonic() < deadline
-                time.sleep(0.02)
-            port = server.servers[0].sockets[0].getsockname()[1]
-            with httpx2.Client(base_url=f"http://127.0.0.1:{port}") as client:
-                result = compare(client, LEFT, RIGHT, {"mode": "changes", **MODES["changes"]})
-                source_id = upload(client, "비밀파일.csv", LEFT.encode()).json()["id"]
-                items(client, result, query={"search": "비밀검색어"})
-                ref = {"result_id": result["id"], "index": 0}
-                for path in ("summary", "detail", "discard"):
-                    client.post(f"/api/results/{path}", json=ref)
-                for path in ("preview", "discard"):
-                    client.post(f"/api/sources/{path}", json={"source_id": source_id})
-        finally:
-            server.should_exit = True
-            thread.join(10)
+    with caplog.at_level(logging.DEBUG), live_server(MemoryStore(10**8)) as client:
+        result = compare(client, LEFT, RIGHT, {"mode": "changes", **MODES["changes"]})
+        source_id = upload(client, "비밀파일.csv", LEFT.encode()).json()["id"]
+        items(client, result, query={"search": "비밀검색어"})
+        ref = {"result_id": result["id"], "index": 0}
+        for path in ("summary", "detail"):
+            client.post(f"/api/results/{path}", json=ref)
+        for file_format in ("xlsx", "csv"):
+            export = {"result_id": result["id"], "format": file_format}
+            assert client.post("/api/results/export", json=export).status_code == 200
+        client.post("/api/results/discard", json=ref)
+        for path in ("preview", "discard"):
+            client.post(f"/api/sources/{path}", json={"source_id": source_id})
 
     messages = "\n".join(
         record.getMessage() for record in caplog.records if record.name.startswith("uvicorn")
     )
     assert "POST /api/results/items" in messages
+    assert "POST /api/results/export" in messages
     assert "POST /api/sources/preview" in messages
     for secret in (result["id"], source_id, "비밀", quote("비밀")):
         assert secret not in messages

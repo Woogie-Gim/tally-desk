@@ -25,7 +25,7 @@ from app.normalize import ColumnKind, NormalValue, normalize_value, unify_width
 from app.table import CellValue, Row, Table, cell_to_text, is_blank
 
 # 사람이 먼저 봐야 하는 순서
-_PRIORITY = {
+PRIORITY = {
     Category.REVIEW: 0,
     Category.CHANGED: 1,
     Category.LEFT_ONLY: 2,
@@ -160,7 +160,7 @@ class ResultView:
             case SortKey.PRIORITY:
                 if query.issues:
                     return found[::-1] if query.descending else found
-                key = lambda index: _PRIORITY[entries[index].category]  # noqa: E731
+                key = lambda index: PRIORITY[entries[index].category]  # noqa: E731
             case SortKey.LEFT_ROW:
                 key = lambda index: _first_number(self._left, entries[index].left_rows)  # noqa: E731
             case SortKey.RIGHT_ROW:

@@ -50,7 +50,7 @@ def test_CP949_csv와_제목이_있는_엑셀을_읽어_변경을_찾는다() ->
 def test_엔진은_FastAPI를_가져오지_않는다() -> None:
     code = (
         "import sys, app.readers, app.normalize, app.compare.columns, app.compare.keyed, "
-        "app.compare.amounts, app.compare.sums; "
+        "app.compare.amounts, app.compare.sums, app.report.csv_file, app.report.xlsx_file; "
         "sys.exit(any(name.split('.')[0] in ('fastapi', 'starlette') for name in sys.modules))"
     )
 

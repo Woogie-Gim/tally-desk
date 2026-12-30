@@ -1,8 +1,19 @@
 """확인 필요, 데이터 문제, 인상률 계산 불가의 이유를 쉬운 문장으로 바꿈."""
 
-from app.compare.models import DataIssue, IssueCode, ResultItem, ReviewReason
+from app.compare.models import (
+    AmountSource,
+    ColumnPair,
+    CompareMode,
+    DataIssue,
+    IssueCode,
+    ResultItem,
+    ReviewReason,
+)
 from app.compare.rate import RateProblem
-from app.report.names import side_columns
+from app.compare.settings import CompareSettings
+from app.normalize import ColumnKind, NormalizeRules
+from app.report.names import ReportNames, side_columns
+from app.table import cell_to_text
 
 _REVIEW_REASONS = {
     ReviewReason.SAME_ROWS: (
@@ -40,3 +51,64 @@ def reason_of(entry: ResultItem | DataIssue) -> str | None:
     side = "left" if entry.left_rows else "right"
     names = [name for column in entry.columns for name in side_columns(column, side)]
     return _ISSUE_REASONS[entry.code].format(", ".join(names))
+
+
+RULE_NAMES = {
+    "whitespace": "공백 정리",
+    "width": "전각과 반각 통일",
+    "amount": "금액 표기 통일",
+    "date": "날짜 표기 통일",
+    "id_hyphen": "번호의 하이픈 제거",
+    "company": "주식회사 표기 통일",
+    "dash_zero": "- 만 적힌 금액을 0으로 보기",
+}
+_KIND_NAMES = {
+    ColumnKind.TEXT: "글자",
+    ColumnKind.CODE: "코드",
+    ColumnKind.AMOUNT: "금액, 수량",
+    ColumnKind.DATE: "날짜",
+    ColumnKind.ID_NUMBER: "번호",
+}
+
+
+def describe_conditions(settings: CompareSettings, names: ReportNames) -> list[tuple[str, str]]:
+    """저장 파일에 적을 비교 조건. 방식에 쓰지 않은 항목은 뺌."""
+    lines = []
+    if settings.mode is CompareMode.AMOUNTS:
+        lines.append(("기준 열", "금액과 날짜"))
+        lines.append(("날짜 열", _join(settings.left_date, settings.right_date)))
+        partner = _join(settings.left_partner or "", settings.right_partner or "")
+        lines.append(("거래처 열", partner if settings.left_partner else "사용 안 함"))
+    else:
+        lines.append(("기준 열", _pairs(settings.key_pairs)))
+    if settings.mode is CompareMode.CHANGES:
+        lines.append(("비교한 열", _pairs(settings.value_pairs)))
+    if settings.mode in (CompareMode.AMOUNTS, CompareMode.SUMS):
+        lines.append((f"{names.left} 금액 열", _amount(settings.left_amount)))
+        lines.append((f"{names.right} 금액 열", _amount(settings.right_amount)))
+    if settings.mode is CompareMode.AMOUNTS:
+        amount = cell_to_text(settings.amount_tolerance)
+        lines.append(("허용 오차", f"금액 {amount}, 날짜 {settings.day_tolerance}일"))
+    else:
+        lines.append(("허용 오차", "없음 (값이 같아야 일치)"))
+    used, unused = _rules(settings.rules)
+    lines.append(("적용한 표기 통일 규칙", ", ".join(used) or "없음"))
+    lines.append(("끈 표기 통일 규칙", ", ".join(unused) or "없음"))
+    return lines
+
+
+def _join(left: str, right: str) -> str:
+    return left if left == right else f"{left} / {right}"
+
+
+def _pairs(pairs: tuple[ColumnPair, ...]) -> str:
+    return ", ".join(f"{_join(p.left, p.right)} ({_KIND_NAMES[p.kind]})" for p in pairs)
+
+
+def _amount(source: AmountSource) -> str:
+    return " - ".join(source.columns)
+
+
+def _rules(rules: NormalizeRules) -> tuple[list[str], list[str]]:
+    used = [name for rule, name in RULE_NAMES.items() if getattr(rules, rule)]
+    return used, [name for name in RULE_NAMES.values() if name not in used]

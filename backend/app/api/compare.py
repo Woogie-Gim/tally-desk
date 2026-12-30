@@ -1,3 +1,5 @@
+import datetime as dt
+
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
@@ -11,8 +13,9 @@ from app.compare.settings import run_compare
 from app.compare.summary import summarize
 from app.compare.view import ResultView
 from app.errors import UserError
-from app.readers import build_table
+from app.readers import build_table, guess_header_row
 from app.readers.limits import MAX_COLUMNS
+from app.report.model import KST, Report, SourceNote
 from app.report.names import make_names
 from app.store import Parts
 from app.table import Sheet, Table
@@ -97,6 +100,10 @@ def _find_template(template_id: str | None) -> Template | None:
     raise UserError("template_not_found", "없는 템플릿입니다.", "템플릿을 다시 골라 주세요.")
 
 
+def _source_note(label: str, sheet: Sheet, ref: TableRef) -> SourceNote:
+    return SourceNote(label, sheet.name, ref.header_row or guess_header_row(sheet))
+
+
 def _suggest(state: AppState, body: SuggestRequest) -> SettingsModel:
     template = _find_template(body.template_id)
     left, *_ = _load_table(state, body.left)
@@ -120,19 +127,20 @@ def _compare(state: AppState, body: CompareRequest) -> ResultInfo:
     right, right_sheet, right_parts, right_label = _load_table(state, body.right)
     settings = body.settings.to_engine()
     result = run_compare(left, right, settings)
-    stored = StoredResult(
+    report = Report(
         left,
         right,
-        (left_sheet, right_sheet),
+        _source_note(left_label, left_sheet, body.left),
+        _source_note(right_label, right_sheet, body.right),
+        settings,
         result,
         summarize(result, left, right),
-        make_names(settings.mode, template, left_label, right_label),
         total_money(left, right, settings, result),
-        tuple((pair.left, pair.right) for pair in settings.value_pairs)
-        if settings.mode is CompareMode.CHANGES
-        else (),
+        make_names(settings.mode, template, left_label, right_label),
         ResultView(left, right, settings, result),
+        dt.datetime.now(KST),
     )
+    stored = StoredResult(report, (left_sheet, right_sheet))
     # 열 이름이 데이터보다 넓으면 표가 행을 새로 만듦
     row_bytes = sum((80 + 8 * len(table.columns)) * len(table.rows) for table in (left, right))
     entries = len(result.items) + len(result.issues) + sum(len(i.changes) for i in result.items)
