@@ -5,9 +5,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+from functools import cached_property
 
+from app.compare.columns import suggest_kind
 from app.compare.models import (
-    AmountPair,
     AmountSource,
     Category,
     ColumnPair,
@@ -21,7 +22,7 @@ from app.compare.rate import ChangeRate, change_rate
 from app.compare.settings import CompareSettings
 from app.compare.similarity import partner_name_key
 from app.normalize import ColumnKind, NormalValue, normalize_value, unify_width
-from app.table import Row, Table, cell_to_text, is_blank
+from app.table import CellValue, Row, Table, cell_to_text, is_blank
 
 # 사람이 먼저 봐야 하는 순서
 _PRIORITY = {
@@ -77,6 +78,10 @@ class Field:
     status: FieldStatus
     amount_diff: Decimal | None = None
     rate: ChangeRate | None = None
+    kind: ColumnKind = ColumnKind.TEXT
+    # 비교에 쓴 값. 금액 두 열이면 입금에서 출금을 뺀 값
+    before_value: NormalValue = None
+    after_value: NormalValue = None
 
 
 class ResultView:
@@ -96,6 +101,16 @@ class ResultView:
                 self._keys.append((settings.left_partner, settings.right_partner))
         else:
             self._keys = [(pair.left, pair.right) for pair in settings.key_pairs]
+
+    @property
+    def groups_rows(self) -> bool:
+        """결과 한 건이 여러 행을 더한 묶음인지 여부."""
+        return self._settings.mode is CompareMode.SUMS
+
+    @property
+    def shows_amount_always(self) -> bool:
+        """금액으로 맞춘 비교는 차이가 없어도 금액을 보여줌."""
+        return self._settings.mode in (CompareMode.AMOUNTS, CompareMode.SUMS)
 
     def entry(self, issues: bool, index: int) -> ResultItem | DataIssue | None:
         entries = self._result.issues if issues else self._result.items
@@ -186,35 +201,56 @@ class ResultView:
         texts = [cell_to_text(row.values[index[names[side]]]) for names in self._keys]
         return " / ".join(text for text in texts if text.strip())
 
-    def other_values(self, entry: ResultItem | DataIssue, limit: int) -> list[tuple[str, str]]:
+    def other_values(
+        self, entry: ResultItem | DataIssue, limit: int
+    ) -> list[tuple[str, ColumnKind, CellValue]]:
         """기준 열을 뺀 값 몇 개. 한쪽에만 있는 행이 무엇인지 알아보는 데 씀."""
         side = 0 if entry.left_rows else 1
         table = self._right if side else self._left
         rows = entry.right_rows if side else entry.left_rows
         row = table.rows[rows[0]]
         keys = {names[side] for names in self._keys}
-        compared = [pair.right if side else pair.left for pair in self._settings.value_pairs]
+        settings = self._settings
+        compared = [pair.right if side else pair.left for pair in settings.value_pairs]
+        if source := settings.right_amount if side else settings.left_amount:
+            compared += source.columns
         # 비교에 쓰는 열을 앞에 둠
         names = dict.fromkeys([*compared, *table.columns])
         index = self._right_index if side else self._left_index
-        values = [
-            (name, cell_to_text(row.values[index[name]])) for name in names if name not in keys
-        ]
-        return [(name, text) for name, text in values if text.strip()][:limit]
+        found = []
+        for name in names:
+            value = row.values[index[name]]
+            if name not in keys and not is_blank(value):
+                found.append((name, self.column_kinds[side][name], value))
+        return found[:limit]
 
-    def amounts(
-        self, entry: ResultItem | DataIssue, money_column: int
-    ) -> tuple[Decimal | None, Decimal | None]:
-        if isinstance(entry, DataIssue) or money_column >= len(self.money_columns):
-            return None, None
-        column = self.money_columns[money_column]
-        if isinstance(column, AmountPair):
-            return entry.left_amount, entry.right_amount
-        before, after = self._normal_values(entry, column)
-        return (
-            before if isinstance(before, Decimal) else None,
-            after if isinstance(after, Decimal) else None,
-        )
+    @cached_property
+    def column_kinds(self) -> tuple[dict[str, ColumnKind], dict[str, ColumnKind]]:
+        """열 종류. 비교 설정에 있는 열은 설정대로, 나머지는 이름과 값으로 추정."""
+        settings = self._settings
+        result = []
+        for side, table in enumerate((self._left, self._right)):
+            known = {}
+            for pair in (*settings.key_pairs, *settings.value_pairs):
+                known[pair.right if side else pair.left] = pair.kind
+            if source := settings.right_amount if side else settings.left_amount:
+                known |= dict.fromkeys(source.columns, ColumnKind.AMOUNT)
+            if date := settings.right_date if side else settings.left_date:
+                known[date] = ColumnKind.DATE
+            if partner := settings.right_partner if side else settings.left_partner:
+                known[partner] = ColumnKind.TEXT
+            result.append(
+                {
+                    name: known.get(name)
+                    or suggest_kind(name, [row.values[index] for row in table.rows])
+                    for index, name in enumerate(table.columns)
+                }
+            )
+        return result[0], result[1]
+
+    def normalize(self, value: CellValue, kind: ColumnKind, side: int) -> NormalValue:
+        table = self._right if side else self._left
+        return normalize_value(value, kind, self._settings.rules, date_1904=table.date_1904)
 
     def fields(self, entry: ResultItem | DataIssue) -> list[Field]:
         """짝이 맞은 항목에서 견준 열. 짝이 없거나 정해지지 않았으면 빈 목록."""
@@ -225,7 +261,8 @@ class ResultView:
             return []
         match self._settings.mode:
             case CompareMode.SUMS:
-                return [self._group_field(entry, pair) for pair in self._settings.key_pairs]
+                fields = [self._group_field(entry, pair) for pair in self._settings.key_pairs]
+                return [*fields, self._total_field(entry)]
             case CompareMode.AMOUNTS:
                 return self._transaction_fields(entry)
             case _:
@@ -268,6 +305,9 @@ class ResultView:
             _status(old == new, before, after),
             _difference(old, new) if pair.kind is ColumnKind.AMOUNT else None,
             change_rate(old, new) if shows_rate else None,
+            pair.kind,
+            old,
+            new,
         )
 
     def _group_field(self, entry: ResultItem, pair: ColumnPair) -> Field:
@@ -283,6 +323,22 @@ class ResultView:
             _join_values(before),
             _join_values(after),
             FieldStatus.SAME if same else FieldStatus.NOTATION,
+            kind=pair.kind,
+        )
+
+    def _total_field(self, entry: ResultItem) -> Field:
+        before, after = entry.left_amount, entry.right_amount
+        return Field(
+            "합계",
+            "합계",
+            cell_to_text(before),
+            cell_to_text(after),
+            FieldStatus.SAME if before == after else FieldStatus.DIFFERENT,
+            entry.amount_diff,
+            None,
+            ColumnKind.AMOUNT,
+            before,
+            after,
         )
 
     def _transaction_fields(self, entry: ResultItem) -> list[Field]:
@@ -299,8 +355,16 @@ class ResultView:
                 ", ".join(settings.right_amount.columns),
                 before,
                 after,
-                _status(entry.left_amount == entry.right_amount, before, after),
+                _status(
+                    entry.left_amount == entry.right_amount,
+                    _used_amount(left, settings.left_amount, self._left_index),
+                    _used_amount(right, settings.right_amount, self._right_index),
+                ),
                 entry.amount_diff,
+                None,
+                ColumnKind.AMOUNT,
+                entry.left_amount,
+                entry.right_amount,
             )
         )
         if settings.left_partner:
@@ -350,6 +414,13 @@ def _join_values(values: list[str]) -> str:
     text = ", ".join(values[:_MAX_RAW_VALUES])
     rest = len(values) - _MAX_RAW_VALUES
     return f"{text} 외 {rest}개" if rest > 0 else text
+
+
+def _used_amount(row: Row, source: AmountSource, index: dict[str, int]) -> CellValue:
+    """표기를 견줄 원본 값. 두 열이면 금액이 적힌 쪽."""
+    values = [row.values[index[name]] for name in source.columns]
+    # 쓰지 않는 쪽은 비었거나 0이므로 0이 아닌 숫자가 든 쪽을 고름
+    return next((value for value in values if re.search("[1-9]", cell_to_text(value))), values[0])
 
 
 def _amount_text(row: Row, source: AmountSource, index: dict[str, int]) -> str:

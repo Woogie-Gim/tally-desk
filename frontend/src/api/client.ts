@@ -120,7 +120,7 @@ export function suggestSettings(
 }
 
 export function runCompare(
-  body: { left: TableRef; right: TableRef; settings: Settings },
+  body: { left: TableRef; right: TableRef; template_id: string | null; settings: Settings },
   signal?: AbortSignal,
 ): Promise<ResultInfo> {
   return post('/results', body, signal)

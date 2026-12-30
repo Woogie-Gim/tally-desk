@@ -2,7 +2,7 @@
 
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
@@ -10,19 +10,17 @@ from pydantic import BaseModel, Field
 from app.api.state import AppState, State
 from app.compare.columns import column_name_key
 from app.compare.models import (
-    AmountPair,
     Category,
     CompareMode,
     CompareResult,
-    DataIssue,
-    IssueCode,
-    ReviewReason,
+    ResultItem,
 )
-from app.compare.money import MoneyColumn, MoneyTotals
-from app.compare.rate import ChangeRate, RateProblem
+from app.compare.money import MoneyTotals
 from app.compare.summary import Summary
-from app.compare.view import Field as ViewField
 from app.compare.view import FieldStatus, ResultView, SortKey, ViewQuery
+from app.report.lines import DisplayLine, field_lines, item_lines
+from app.report.names import ReportNames, money_lines, money_name, money_word, side_columns
+from app.report.texts import reason_of
 from app.store import NotFoundError
 from app.table import Sheet, Table, cell_to_text
 from app.templates import default_names
@@ -32,7 +30,6 @@ MAX_PAGE_SIZE = 200
 DETAIL_ROWS = 100
 # 스크롤하며 쪽을 넘길 때 다시 고르고 정렬하지 않도록 기억하는 조건 수
 MAX_CACHED_VIEWS = 4
-_OTHER_VALUES = 3
 
 router = APIRouter(prefix="/results", tags=["결과"])
 
@@ -63,6 +60,7 @@ class StoredResult:
     sheets: tuple[Sheet, Sheet]
     result: CompareResult
     summary: Summary
+    names: ReportNames
     money: tuple[MoneyTotals, ...]
     value_columns: tuple[tuple[str, str], ...]
     view: ResultView
@@ -90,19 +88,28 @@ class ColumnNamesModel(BaseModel):
     right: str
 
 
+class MoneyLineModel(BaseModel):
+    label: str
+    value: str
+    # 양수에도 부호를 붙여 보여줄 값
+    signed: bool
+
+
 class MoneyModel(BaseModel):
-    column: ColumnNamesModel
-    net: str
-    increase: str
-    decrease: str
-    left_only: str
-    right_only: str
+    column: str
+    # 금액 또는 수량
+    word: str
+    # 첫 줄은 항상 순 차이
+    lines: list[MoneyLineModel]
     unknown: int
 
 
 class ResultInfo(BaseModel):
     id: str
     mode: CompareMode
+    # 결과에서 두 파일을 부르는 이름과 분류 이름
+    names: ColumnNamesModel
+    categories: dict[Category, str]
     summary: SummaryModel
     # 금액 열이 없으면 빈 목록
     money: list[MoneyModel]
@@ -132,24 +139,14 @@ class ItemsRequest(ResultRef):
     limit: int = Field(default=100, ge=1, le=MAX_PAGE_SIZE)
 
 
-class RateModel(BaseModel):
-    percent: str | None
-    problem: RateProblem | None
-
-
-class FieldModel(BaseModel):
-    left_column: str
-    right_column: str
+class LineModel(BaseModel):
+    name: str
     before: str
     after: str
-    status: FieldStatus
-    amount_diff: str | None
-    rate: RateModel | None
-
-
-class NamedValue(BaseModel):
-    name: str
-    value: str
+    status: FieldStatus | None
+    difference: str
+    note: str
+    numeric: bool
 
 
 class ItemModel(BaseModel):
@@ -157,24 +154,17 @@ class ItemModel(BaseModel):
     index: int
     # 데이터 문제면 None
     category: Category | None
-    issue: IssueCode | None
-    # 데이터 문제가 있는 열 이름
-    issue_columns: list[str]
-    review_reason: ReviewReason | None
+    # 확인 필요나 데이터 문제로 나눈 이유
+    reason: str | None
     partner_mismatch: bool
-    day_diff: int | None
     key: str
     # 앞의 행 번호 몇 개와 전체 행 수
     left_numbers: list[int]
     right_numbers: list[int]
     left_count: int
     right_count: int
-    # 값이 다르거나 표기만 다른 열
-    fields: list[FieldModel]
-    other_values: list[NamedValue]
-    left_amount: str | None
-    right_amount: str | None
-    amount_diff: str | None
+    # 값이 다르거나 표기만 다른 열. 한쪽에만 있으면 알아볼 수 있는 값 몇 개
+    lines: list[LineModel]
 
 
 class ItemPage(BaseModel):
@@ -200,7 +190,8 @@ class SideRows(BaseModel):
 
 
 class Detail(BaseModel):
-    fields: list[FieldModel]
+    # 견준 열 전체. 값은 원본 그대로
+    fields: list[LineModel]
     left: SideRows
     right: SideRows
 
@@ -233,6 +224,8 @@ def result_info(state: AppState, result_id: str) -> ResultInfo:
     return ResultInfo(
         id=result_id,
         mode=stored.result.mode,
+        names=ColumnNamesModel(left=stored.names.left, right=stored.names.right),
+        categories=stored.names.categories,
         summary=SummaryModel(
             total=summary.total,
             counts=summary.counts,
@@ -244,12 +237,14 @@ def result_info(state: AppState, result_id: str) -> ResultInfo:
         ),
         money=[
             MoneyModel(
-                column=_column_names(totals.column),
-                net=cell_to_text(totals.net),
-                increase=cell_to_text(totals.increase),
-                decrease=cell_to_text(totals.decrease),
-                left_only=cell_to_text(totals.left_only),
-                right_only=cell_to_text(totals.right_only),
+                column=money_name(totals.column),
+                word=money_word(totals.column),
+                lines=[
+                    MoneyLineModel(
+                        label=line.label, value=cell_to_text(line.value), signed=line.signed
+                    )
+                    for line in money_lines(totals, stored.names)
+                ],
                 unknown=totals.unknown,
             )
             for totals in stored.money
@@ -262,50 +257,17 @@ def result_info(state: AppState, result_id: str) -> ResultInfo:
     )
 
 
-def _side_names(column: MoneyColumn, side: str) -> tuple[str, ...]:
-    value = getattr(column, side)
-    return value.columns if isinstance(column, AmountPair) else (value,)
-
-
-def _column_names(column: MoneyColumn) -> ColumnNamesModel:
-    return ColumnNamesModel(
-        left=", ".join(_side_names(column, "left")), right=", ".join(_side_names(column, "right"))
-    )
-
-
 def _main_money(money: tuple[MoneyTotals, ...]) -> int:
     """합계 성격의 이름을 먼저 찾고 없으면 첫 금액 열을 대표로 씀."""
-    names = [column_name_key(_column_names(totals.column).left) for totals in money]
+    names = [column_name_key(side_columns(totals.column, "left")[0]) for totals in money]
     for word in default_names().main_amount:
         if (key := column_name_key(word)) in names:
             return names.index(key)
     return 0
 
 
-def _text(value: object) -> str | None:
-    return None if value is None else cell_to_text(value)
-
-
-def _rate(rate: ChangeRate | None) -> RateModel | None:
-    # 소수 둘째 자리의 0도 보여주려고 그대로 문자열로 바꿈
-    return rate and RateModel(
-        percent=None if rate.percent is None else str(rate.percent), problem=rate.problem
-    )
-
-
-def _fields(fields: list[ViewField]) -> list[FieldModel]:
-    return [
-        FieldModel(
-            left_column=item.left_column,
-            right_column=item.right_column,
-            before=item.before,
-            after=item.after,
-            status=item.status,
-            amount_diff=_text(item.amount_diff),
-            rate=_rate(item.rate),
-        )
-        for item in fields
-    ]
+def _lines(lines: list[DisplayLine]) -> list[LineModel]:
+    return [LineModel.model_validate(asdict(line)) for line in lines]
 
 
 def _numbers(table: Table, rows: tuple[int, ...]) -> list[int]:
@@ -326,49 +288,18 @@ def _item_page(stored: StoredResult, body: ItemsRequest) -> ItemPage:
 def _item(stored: StoredResult, query: ViewQuery, index: int) -> ItemModel:
     view = stored.view
     entry = view.entry(query.issues, index)
-    before, after = view.amounts(entry, query.money_column)
-    common = {
-        "index": index,
-        "key": view.key_text(entry),
-        "left_numbers": _numbers(stored.left, entry.left_rows),
-        "right_numbers": _numbers(stored.right, entry.right_rows),
-        "left_count": len(entry.left_rows),
-        "right_count": len(entry.right_rows),
-        "other_values": [
-            NamedValue(name=name, value=value)
-            for name, value in view.other_values(entry, _OTHER_VALUES)
-        ],
-    }
-    if isinstance(entry, DataIssue):
-        side = "left" if entry.left_rows else "right"
-        names = [name for column in entry.columns for name in _side_names(column, side)]
-        return ItemModel(
-            **common,
-            category=None,
-            issue=entry.code,
-            issue_columns=names,
-            review_reason=None,
-            partner_mismatch=False,
-            day_diff=None,
-            fields=[],
-            left_amount=None,
-            right_amount=None,
-            amount_diff=None,
-        )
+    is_item = isinstance(entry, ResultItem)
     return ItemModel(
-        **common,
-        category=entry.category,
-        issue=None,
-        issue_columns=[],
-        review_reason=entry.review_reason,
-        partner_mismatch=entry.partner_mismatch,
-        day_diff=entry.day_diff,
-        fields=_fields(
-            [item for item in view.fields(entry) if item.status is not FieldStatus.SAME]
-        ),
-        left_amount=_text(before),
-        right_amount=_text(after),
-        amount_diff=None if before is None or after is None else _text(after - before),
+        index=index,
+        category=entry.category if is_item else None,
+        reason=reason_of(entry),
+        partner_mismatch=is_item and entry.partner_mismatch,
+        key=view.key_text(entry),
+        left_numbers=_numbers(stored.left, entry.left_rows),
+        right_numbers=_numbers(stored.right, entry.right_rows),
+        left_count=len(entry.left_rows),
+        right_count=len(entry.right_rows),
+        lines=_lines(item_lines(view, entry, stored.names)),
     )
 
 
@@ -391,7 +322,7 @@ def _detail(stored: StoredResult, body: DetailRequest) -> Detail:
     if entry is None:
         raise NotFoundError
     return Detail(
-        fields=_fields(stored.view.fields(entry)),
+        fields=_lines(field_lines(stored.view.fields(entry))),
         left=_side_rows(stored.left, entry.left_rows, body.offset),
         right=_side_rows(stored.right, entry.right_rows, body.offset),
     )

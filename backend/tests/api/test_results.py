@@ -71,26 +71,18 @@ def test_금액_열별_합계와_대표_열을_돌려준다(client: TestClient) 
         client, f"{columns}\nA,10,8\nB,10,8\nC,1,1\n", f"{columns}\nA,15,9.5\nB,7,8\n", settings
     )
 
-    assert result["money"] == [
-        {
-            "column": {"left": "기본급", "right": "기본급"},
-            "net": "2",
-            "increase": "5",
-            "decrease": "-3",
-            "left_only": "1",
-            "right_only": "0",
-            "unknown": 0,
-        },
-        {
-            "column": {"left": "실지급액", "right": "실지급액"},
-            "net": "1.5",
-            "increase": "1.5",
-            "decrease": "0",
-            "left_only": "1",
-            "right_only": "0",
-            "unknown": 0,
-        },
+    lines = [[(x["label"], x["value"]) for x in money["lines"]] for money in result["money"]]
+    assert [money["column"] for money in result["money"]] == ["기본급", "실지급액"]
+    assert [money["unknown"] for money in result["money"]] == [0, 0]
+    # 템플릿이 없으면 전후 관계를 알 수 없어 파일 이름으로 부름
+    assert lines[0] == [
+        ("순 차이", "2"),
+        ("a (오른쪽)이 더 큰 금액", "5"),
+        ("a (왼쪽)이 더 큰 금액", "3"),
+        ("a (왼쪽)에만 있는 금액", "1"),
+        ("a (오른쪽)에만 있는 금액", "0"),
     ]
+    assert [value for _, value in lines[1]] == ["1.5", "1.5", "0", "1", "0"]
     # 합계 성격의 열을 대표로 고름
     assert result["main_money"] == 1
 
@@ -106,11 +98,11 @@ def test_인상률과_계산_불가_이유를_돌려준다(client: TestClient) -
     )
 
     page = items(client, result)
-    assert [item["fields"][0]["rate"] for item in page["items"]] == [
-        {"percent": "10.00", "problem": None},
-        {"percent": None, "problem": "previous_zero"},
-        {"percent": None, "problem": "previous_blank"},
-        {"percent": None, "problem": "new_blank"},
+    assert [item["lines"][0]["note"] for item in page["items"]] == [
+        "+10.00%",
+        "인상률 계산 불가: 이전 값이 0입니다",
+        "인상률 계산 불가: 이전 값이 비어 있습니다",
+        "인상률 계산 불가: 새 값이 비어 있습니다",
     ]
 
 

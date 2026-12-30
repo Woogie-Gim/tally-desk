@@ -37,6 +37,8 @@ def test_템플릿_8종을_순서대로_돌려준다(client: TestClient) -> None
         "mode": "amounts",
         "left_label": "통장",
         "right_label": "장부",
+        "left_terms": ["입금", "출금"],
+        "right_terms": ["차변", "대변"],
     }
 
 
@@ -78,17 +80,18 @@ def test_입출금_두_열_통장과_금액_한_열_장부를_추천_설정으�
     items = client.post("/api/results/items", json=ref).json()["items"]
     # 기본 순서는 확인할 항목부터
     assert [
-        (i["category"], i["left_amount"], i["day_diff"], i["partner_mismatch"]) for i in items
+        (i["category"], i["partner_mismatch"], [x["before"] for x in i["lines"]]) for i in items
     ] == [
-        ("right_only", None, None, False),
-        ("match", "1000", 0, False),
-        ("match", "-2000", 1, False),
-        ("match", "300", 0, True),
+        ("right_only", False, [""]),
+        # 두 열이면 부호 대신 통장의 말을 붙임
+        ("match", False, ["2026-01-05", "입금 1,000", "한빛상사"]),
+        ("match", False, ["2026-01-06", "출금 2,000"]),
+        ("match", True, ["2026-01-07", "입금 300", "홍길동"]),
     ]
     issues = client.post("/api/results/items", json={**ref, "query": {"issues": True}}).json()
-    assert [(i["issue"], i["issue_columns"], i["left_numbers"]) for i in issues["items"]] == [
-        ("both_amounts", ["입금액", "출금액"], [5]),
-        ("no_amount", ["입금액", "출금액"], [6]),
+    assert [(i["reason"], i["left_numbers"]) for i in issues["items"]] == [
+        ("입금액, 출금액에 모두 금액이 있어 들어온 돈인지 나간 돈인지 알 수 없습니다.", [5]),
+        ("입금액, 출금액에 적힌 금액이 없거나 0입니다.", [6]),
     ]
     # 입금과 출금 원본 값을 모두 보존
     detail = client.post("/api/results/detail", json={**ref, "issues": True, "index": 0}).json()

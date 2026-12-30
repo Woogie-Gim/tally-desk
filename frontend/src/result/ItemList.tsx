@@ -1,7 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { fetchItems, isExpired, toApiError, type ApiError } from '../api/client'
-import type { Category, Item, ItemQuery, Mode, Side } from '../api/types'
+import type { Category, Item, ItemQuery, Side } from '../api/types'
 import { Busy } from '../components/Busy'
 import { ErrorNotice } from '../components/ErrorNotice'
 import { ItemRow } from './ItemRow'
@@ -14,7 +14,6 @@ const SETTLE_MS = 80
 
 interface Props {
   resultId: string
-  mode: Mode
   query: ItemQuery
   names: Record<Side, string>
   categories: Record<Category, string>
@@ -128,7 +127,6 @@ export function ItemList(props: Props) {
                       item={item}
                       position={index}
                       resultId={resultId}
-                      mode={props.mode}
                       names={props.names}
                       categories={props.categories}
                       open={opened.has(item.index)}

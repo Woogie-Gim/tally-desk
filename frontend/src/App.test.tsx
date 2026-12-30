@@ -12,6 +12,8 @@ const TEMPLATES = [
     mode: 'amounts',
     left_label: '통장',
     right_label: '장부',
+    left_terms: ['입금', '출금'],
+    right_terms: ['차변', '대변'],
   },
 ]
 
@@ -70,6 +72,14 @@ const SETTINGS: Settings = {
 
 const RESULT = makeResult({
   mode: 'amounts',
+  names: { left: '통장', right: '장부' },
+  categories: {
+    match: '일치',
+    changed: '변경',
+    left_only: '통장에만 있음',
+    right_only: '장부에만 있음',
+    review: '확인 필요',
+  },
   counts: { match: 1200, left_only: 1, right_only: 2, review: 1 },
   issue_rows: 5,
   issues: 4,
@@ -169,16 +179,35 @@ test('템플릿을 골라 파일을 올리고 제안된 설정으로 비교해 �
     {
       left: { source_id: 'left', sheet: '1월', header_row: 1 },
       right: { source_id: 'right', sheet: '1월', header_row: 1 },
+      template_id: 'bank-ledger',
       settings: SETTINGS,
     },
   ])
 })
 
-test('실제 개인정보를 올리지 말라는 안내를 처음부터 보여준다', async () => {
+test('개인정보 안내는 첫 화면에서 모두 보여주고 이후에는 줄여 펼쳐 보게 한다', async () => {
   render(<App />)
+  expect(screen.getByText(/최대 1시간쯤 남을 수 있습니다/)).toBeVisible()
 
-  expect(screen.getByText(/실제 개인정보를 올리지 마세요/)).toBeInTheDocument()
-  await screen.findByRole('button', { name: /통장과 장부/ })
+  fireEvent.click(await screen.findByRole('button', { name: /통장과 장부/ }))
+  next()
+
+  const summary = screen.getByText(/자세히 보기/)
+  expect(summary).toHaveTextContent('실제 개인정보를 올리지 마세요.')
+  expect(screen.getByText(/최대 1시간쯤 남을 수 있습니다/)).not.toBeVisible()
+  fireEvent.click(summary)
+  expect(screen.getByText(/최대 1시간쯤 남을 수 있습니다/)).toBeVisible()
+})
+
+test('금액 두 열은 통장과 장부에서 각각 쓰는 말로 부른다', async () => {
+  await goToSettings()
+  const book = within(screen.getByRole('group', { name: '장부 금액' }))
+
+  fireEvent.click(book.getByLabelText('두 열로 나뉨 (차변, 대변)'))
+
+  expect(screen.getByLabelText('장부 차변 열')).toBeInTheDocument()
+  expect(screen.getByLabelText('장부 대변 열')).toBeInTheDocument()
+  expect(screen.queryByText(/장부는 차변/)).not.toBeInTheDocument()
 })
 
 test('끌어다 놓은 파일을 올리고 읽는 중임을 표시한다', async () => {

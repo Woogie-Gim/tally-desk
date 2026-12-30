@@ -12,6 +12,7 @@ from app.normalize import ColumnKind
 
 _DIRECTORY = Path(__file__).parent
 _DEFAULT_FILE = "_default"
+DEFAULT_TERMS = ("입금", "출금")
 
 
 class _Config(BaseModel):
@@ -59,6 +60,11 @@ class Template(ColumnNames):
     amount_tolerance: Decimal = Field(default=Decimal(0), ge=0)
     day_tolerance: int = Field(default=0, ge=0)
     change_rate: bool = False
+    # 왼쪽이 이전, 오른쪽이 이후인 자료면 증가와 감소로 부름
+    before_after: bool = False
+    # 금액이 두 열일 때 들어온 쪽과 나간 쪽을 부르는 말
+    left_terms: tuple[str, str] = DEFAULT_TERMS
+    right_terms: tuple[str, str] = DEFAULT_TERMS
 
 
 def _read(path: Path) -> dict:

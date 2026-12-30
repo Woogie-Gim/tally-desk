@@ -4,5 +4,7 @@ description = "통장 거래 내역과 보통예금 장부를 금액과 날짜�
 mode = "amounts"
 left_label = "통장"
 right_label = "장부"
+left_terms = ["입금", "출금"]
+right_terms = ["차변", "대변"]
 amount_tolerance = "0"
 day_tolerance = 3

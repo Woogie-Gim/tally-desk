@@ -13,9 +13,10 @@ from app.compare.view import ResultView
 from app.errors import UserError
 from app.readers import build_table
 from app.readers.limits import MAX_COLUMNS
+from app.report.names import make_names
 from app.store import Parts
 from app.table import Sheet, Table
-from app.templates import all_templates, find_template
+from app.templates import Template, all_templates, find_template
 from app.templates.keep import keep_settings
 from app.templates.suggest import suggest_settings
 
@@ -32,6 +33,9 @@ class TemplateInfo(BaseModel):
     mode: CompareMode
     left_label: str
     right_label: str
+    # 금액이 두 열일 때 부르는 말. 통장은 입금과 출금, 장부는 차변과 대변
+    left_terms: tuple[str, str]
+    right_terms: tuple[str, str]
 
 
 class TableRef(BaseModel):
@@ -59,6 +63,8 @@ class SuggestRequest(BaseModel):
 class CompareRequest(BaseModel):
     left: TableRef
     right: TableRef
+    # 결과에 쓸 이름을 정함
+    template_id: str | None = Field(default=None, max_length=100)
     settings: SettingsModel
 
 
@@ -77,21 +83,24 @@ async def create_result(body: CompareRequest, state: State) -> ResultInfo:
     return await state.worker.run(_compare, state, body)
 
 
-def _load_table(state: AppState, ref: TableRef) -> tuple[Table, Sheet, Parts]:
+def _load_table(state: AppState, ref: TableRef) -> tuple[Table, Sheet, Parts, str]:
     source, sheet = load_sheet(state, ref.source_id, ref.sheet)
-    return build_table(sheet, ref.header_row), sheet, source.sheet_parts(sheet.name)
+    table = build_table(sheet, ref.header_row)
+    return table, sheet, source.sheet_parts(sheet.name), source.label
+
+
+def _find_template(template_id: str | None) -> Template | None:
+    if template_id is None:
+        return None
+    if template := find_template(template_id):
+        return template
+    raise UserError("template_not_found", "없는 템플릿입니다.", "템플릿을 다시 골라 주세요.")
 
 
 def _suggest(state: AppState, body: SuggestRequest) -> SettingsModel:
-    template = None
-    if body.template_id is not None:
-        template = find_template(body.template_id)
-        if template is None:
-            raise UserError(
-                "template_not_found", "없는 템플릿입니다.", "템플릿을 다시 골라 주세요."
-            )
-    left, _, _ = _load_table(state, body.left)
-    right, _, _ = _load_table(state, body.right)
+    template = _find_template(body.template_id)
+    left, *_ = _load_table(state, body.left)
+    right, *_ = _load_table(state, body.right)
     settings = suggest_settings(left, right, body.mode, template)
     # 방식이 달라졌으면 이전 설정은 쓸 수 없음
     if body.previous and body.previous.settings.mode is body.mode:
@@ -106,8 +115,9 @@ def _suggest(state: AppState, body: SuggestRequest) -> SettingsModel:
 
 
 def _compare(state: AppState, body: CompareRequest) -> ResultInfo:
-    left, left_sheet, left_parts = _load_table(state, body.left)
-    right, right_sheet, right_parts = _load_table(state, body.right)
+    template = _find_template(body.template_id)
+    left, left_sheet, left_parts, left_label = _load_table(state, body.left)
+    right, right_sheet, right_parts, right_label = _load_table(state, body.right)
     settings = body.settings.to_engine()
     result = run_compare(left, right, settings)
     stored = StoredResult(
@@ -116,6 +126,7 @@ def _compare(state: AppState, body: CompareRequest) -> ResultInfo:
         (left_sheet, right_sheet),
         result,
         summarize(result, left, right),
+        make_names(settings.mode, template, left_label, right_label),
         total_money(left, right, settings, result),
         tuple((pair.left, pair.right) for pair in settings.value_pairs)
         if settings.mode is CompareMode.CHANGES

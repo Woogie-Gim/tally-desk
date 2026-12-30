@@ -4,7 +4,6 @@ import type { Detail, Side, SideRows } from '../api/types'
 import { Busy } from '../components/Busy'
 import { ErrorNotice } from '../components/ErrorNotice'
 import { Lines } from './Lines'
-import { fieldLine } from './lineData'
 
 interface Props {
   resultId: string
@@ -53,8 +52,8 @@ export function ItemDetail({ resultId, issues, index, names, onExpired }: Props)
     <div className="detail">
       {detail && detail.fields.length > 0 && (
         <section aria-label="비교한 열">
-          <h4>비교한 열</h4>
-          <Lines lines={detail.fields.map((field) => fieldLine(field))} names={names} />
+          <h4>비교한 열 (파일에 적힌 값 그대로)</h4>
+          <Lines lines={detail.fields} names={names} />
         </section>
       )}
       {detail &&

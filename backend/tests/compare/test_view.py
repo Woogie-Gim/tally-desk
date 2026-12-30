@@ -149,7 +149,7 @@ def test_금액_대조는_날짜와_금액과_거래처의_원본을_견준다()
     assert (amount.before, amount.after, amount.amount_diff) == ("입금 1,000", "1001", 1)
     assert partner.status is FieldStatus.NOTATION
     assert view.key_text(view.entry(False, 0)) == "2026-01-05 / ㈜한빛"
-    assert view.amounts(view.entry(False, 0), 0) == (1000, 1001)
+    assert (amount.before_value, amount.after_value) == (1000, 1001)
 
 
 def test_데이터_문제도_검색하고_정렬한다() -> None:

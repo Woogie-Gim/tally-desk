@@ -9,12 +9,13 @@ interface Props {
   draft: Draft
   columns: Record<Side, ColumnInfo[]>
   labels: Record<Side, string>
+  terms: Record<Side, [string, string]>
   onChange: (draft: Draft) => void
 }
 
 const SIDES = ['left', 'right'] as const
 
-export function SettingsStep({ draft, columns, labels, onChange }: Props) {
+export function SettingsStep({ draft, columns, labels, terms, onChange }: Props) {
   const { mode } = draft
   const usesAmount = mode === 'amounts' || mode === 'sums'
 
@@ -87,6 +88,7 @@ export function SettingsStep({ draft, columns, labels, onChange }: Props) {
               <AmountEditor
                 key={side}
                 label={labels[side]}
+                terms={terms[side]}
                 columns={columns[side]}
                 value={draft.amount[side]}
                 onChange={(value) =>

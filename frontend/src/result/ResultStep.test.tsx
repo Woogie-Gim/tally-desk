@@ -1,11 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { Detail, Item, ItemQuery, MoneyTotals, ResultInfo } from '../api/types'
-import { makeField, makeItem, makeResult } from '../test/results'
+import { makeItem, makeLine, makeResult } from '../test/results'
 import { formatNumber, formatShare, formatSigned } from './format'
 import { ResultStep } from './ResultStep'
-
-const NAMES = { left: '지난달', right: '이번 달' }
 
 type ItemsBody = { result_id: string; query: ItemQuery; offset: number; limit: number }
 let items: (body: ItemsBody) => Response
@@ -34,25 +32,21 @@ const onUploadAgain = vi.fn()
 
 function show(result: ResultInfo) {
   render(
-    <ResultStep
-      result={result}
-      names={NAMES}
-      onCompareAgain={onCompareAgain}
-      onUploadAgain={onUploadAgain}
-    />,
+    <ResultStep result={result} onCompareAgain={onCompareAgain} onUploadAgain={onUploadAgain} />,
   )
 }
 
 const table = () => within(screen.getByRole('table', { name: '비교 결과' }))
 const lastQuery = () => asked.at(-1)?.query
 
-const money = (name: string, change: Partial<MoneyTotals> = {}): MoneyTotals => ({
-  column: { left: name, right: name },
-  net: '300',
-  increase: '500',
-  decrease: '-200',
-  left_only: '1234567.5',
-  right_only: '70',
+const money = (column: string, net = '300', change: Partial<MoneyTotals> = {}): MoneyTotals => ({
+  column,
+  word: '금액',
+  lines: [
+    { label: '순 차이', value: net, signed: true },
+    { label: '증가 합계', value: '500', signed: true },
+    { label: '지난달에만 있는 금액', value: '1234567.5', signed: false },
+  ],
   unknown: 0,
   ...change,
 })
@@ -89,16 +83,16 @@ test('금액은 열별로 보여주고 대표 열을 바꿀 수 있다', () => {
       counts: { changed: 1, review: 2 },
       issues: 1,
       issue_rows: 3,
-      money: [money('기본급', { net: '-7', unknown: 4 }), money('실지급액')],
+      money: [money('기본급', '-7', { unknown: 4 }), money('실지급액')],
       main_money: 1,
     }),
   )
   const card = within(screen.getByRole('region', { name: '금액 차이' }))
   const values = () => card.getAllByRole('definition').map((node) => node.textContent)
 
-  expect(values()).toEqual(['+300', '+500', '-200', '1,234,567.5', '70'])
+  expect(values()).toEqual(['+300', '+500', '1,234,567.5'])
   expect(card.getByText(/뺀 것: 확인 필요 2건, 데이터 문제 3행\./)).toBeInTheDocument()
-  fireEvent.change(card.getByLabelText('기준 금액 열'), { target: { value: '0' } })
+  fireEvent.change(card.getByLabelText('기준 열'), { target: { value: '0' } })
 
   expect(values()[0]).toBe('-7')
   expect(card.getByText(/금액을 알 수 없는 4건/)).toBeInTheDocument()
@@ -154,16 +148,14 @@ test('바뀐 값과 인상률, 표기만 다른 원본 값, 한쪽에만 있는 
   items = () =>
     page([
       makeItem({
-        fields: [
-          makeField({ rate: { percent: '10.00', problem: null } }),
-          makeField({ before: '0', after: '5', rate: { percent: null, problem: 'previous_zero' } }),
-          makeField({
-            left_column: '거래처',
-            right_column: '업체',
+        lines: [
+          makeLine({ note: '+10.00%' }),
+          makeLine({
+            name: '거래처 / 업체',
             before: '㈜한빛',
             after: '주식회사 한빛',
             status: 'notation',
-            amount_diff: null,
+            numeric: false,
           }),
         ],
       }),
@@ -173,7 +165,7 @@ test('바뀐 값과 인상률, 표기만 다른 원본 값, 한쪽에만 있는 
         category: 'left_only',
         right_numbers: [],
         right_count: 0,
-        other_values: [{ name: '품명', value: '볼펜' }],
+        lines: [makeLine({ name: '품명', before: '볼펜', after: '', status: null })],
       }),
     ])
   show(makeResult({ counts: { changed: 1, left_only: 1 } }))
@@ -182,7 +174,7 @@ test('바뀐 값과 인상률, 표기만 다른 원본 값, 한쪽에만 있는 
   const cells = changed.getAllByRole('cell').map((cell) => cell.textContent)
   expect(cells.slice(0, 4)).toEqual(['≠ 변경', 'A-1', '2', '3'])
   expect(changed.getByText('+10.00%')).toBeInTheDocument()
-  expect(changed.getByText('인상률 계산 불가: 이전 값이 0입니다')).toBeInTheDocument()
+  expect(changed.getByText('1,100').closest('.line')).toHaveClass('line-numeric')
   expect(changed.getByText('거래처 / 업체')).toHaveTextContent('표기만 다름')
   expect(changed.getByText('㈜한빛')).toBeInTheDocument()
   expect(changed.getByText('주식회사 한빛')).toBeInTheDocument()
@@ -196,13 +188,13 @@ test('바뀐 값과 인상률, 표기만 다른 원본 값, 한쪽에만 있는 
 test('확인 필요와 데이터 문제의 이유를 문장으로 보여준다', async () => {
   items = ({ query }) =>
     query.issues
-      ? page([makeItem({ category: null, issue: 'blank_key', issue_columns: ['사번'], key: '' })])
-      : page([makeItem({ category: 'review', review_reason: 'same_rows' })])
+      ? page([makeItem({ category: null, reason: '사번 값이 비어 있습니다.', key: '' })])
+      : page([makeItem({ category: 'review', reason: '짝을 정할 수 없습니다.' })])
   show(makeResult({ mode: 'amounts', counts: { review: 1 }, issues: 1, issue_rows: 1 }))
 
-  expect(await table().findByText(/어느 것끼리 짝인지 정할 수 없습니다/)).toBeInTheDocument()
+  expect(await table().findByText('짝을 정할 수 없습니다.')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /데이터 문제 1행/ }))
-  expect(await table().findByText('사번 값이 비어 있어 짝을 찾을 수 없습니다.')).toBeInTheDocument()
+  expect(await table().findByText('사번 값이 비어 있습니다.')).toBeInTheDocument()
 })
 
 test('묶음을 펼쳐 원본 행을 보고 더 불러온다', async () => {

@@ -16,6 +16,9 @@ export interface Template {
   mode: Mode
   left_label: string
   right_label: string
+  // 금액이 두 열일 때 부르는 말. 통장은 입금과 출금, 장부는 차변과 대변
+  left_terms: [string, string]
+  right_terms: [string, string]
 }
 
 export interface ColumnInfo {
@@ -98,14 +101,13 @@ export interface ColumnNames {
   right: string
 }
 
-/** 금액은 소수 오차가 없도록 모두 문자열 */
+/** 이름과 값은 저장 파일과 같도록 서버가 정함. 값은 소수 오차가 없도록 문자열 */
 export interface MoneyTotals {
-  column: ColumnNames
-  net: string
-  increase: string
-  decrease: string
-  left_only: string
-  right_only: string
+  column: string
+  // 금액 또는 수량
+  word: string
+  // 첫 줄은 항상 순 차이. signed면 양수에도 부호를 붙임
+  lines: { label: string; value: string; signed: boolean }[]
   // 금액을 알 수 없어 더하지 못한 항목 수
   unknown: number
 }
@@ -113,6 +115,8 @@ export interface MoneyTotals {
 export interface ResultInfo {
   id: string
   mode: Mode
+  names: Record<Side, string>
+  categories: Record<Category, string>
   summary: {
     total: number
     counts: Record<Category, number>
@@ -141,42 +145,33 @@ export interface ItemQuery {
   money_column: number
 }
 
-export type RateProblem = 'previous_zero' | 'previous_blank' | 'new_blank' | 'not_number'
-export type ReviewReason = 'same_rows' | 'date_name_conflict' | 'no_clear_winner' | 'incomplete_sum'
-export type IssueCode =
-  'blank_key' | 'duplicate_key' | 'invalid_value' | 'both_amounts' | 'no_amount'
-
-export interface Field {
-  left_column: string
-  right_column: string
+/** 표에서 한 줄로 보여주는 양쪽 값 */
+export interface Line {
+  name: string
   before: string
   after: string
-  // notation은 표기만 다르고 같은 값
-  status: 'same' | 'notation' | 'different'
-  amount_diff: string | null
-  rate: { percent: string | null; problem: RateProblem | null } | null
+  // notation은 표기만 다르고 같은 값. 견줄 짝이 없으면 null
+  status: 'same' | 'notation' | 'different' | null
+  difference: string
+  note: string
+  // 금액이나 수량이라 오른쪽으로 맞춤
+  numeric: boolean
 }
 
 export interface Item {
   index: number
   // 데이터 문제면 null
   category: Category | null
-  issue: IssueCode | null
-  issue_columns: string[]
-  review_reason: ReviewReason | null
+  // 확인 필요나 데이터 문제로 나눈 이유
+  reason: string | null
   partner_mismatch: boolean
-  day_diff: number | null
   key: string
   // 앞의 행 번호 몇 개. 전체 수는 count
   left_numbers: number[]
   right_numbers: number[]
   left_count: number
   right_count: number
-  fields: Field[]
-  other_values: { name: string; value: string }[]
-  left_amount: string | null
-  right_amount: string | null
-  amount_diff: string | null
+  lines: Line[]
 }
 
 export interface ItemPage {
@@ -191,7 +186,8 @@ export interface SideRows {
 }
 
 export interface Detail {
-  fields: Field[]
+  // 견준 열 전체. 값은 원본 그대로
+  fields: Line[]
   left: SideRows
   right: SideRows
 }

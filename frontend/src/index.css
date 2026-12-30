@@ -266,6 +266,15 @@ h2 .tag {
   background: var(--warning-soft);
 }
 
+.notice-compact {
+  padding: 4px 14px;
+  font-size: 0.875rem;
+}
+
+.notice-compact summary {
+  cursor: pointer;
+}
+
 .notice-error {
   border-color: var(--error);
   background: var(--error-soft);
@@ -428,23 +437,24 @@ th {
 
 .mark-changed,
 .share-changed {
-  background: #257de0;
+  background: #b5379b;
   color: #fff;
 }
 
 .mark-left_only,
 .share-left_only {
-  background: #f47230;
+  background: #e8590c;
 }
 
 .mark-right_only,
 .share-right_only {
-  background: #00b894;
+  background: #257de0;
+  color: #fff;
 }
 
 .mark-review,
 .share-review {
-  background: #f2a600;
+  background: #e8a600;
 }
 
 .money-head {
@@ -704,6 +714,11 @@ th {
 .line-notation .line-value {
   outline: 1px dashed #7b8794;
   outline-offset: -1px;
+}
+
+.line-numeric .line-value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .line-difference {

@@ -1,4 +1,4 @@
-import type { Category, Field, Item, ResultInfo } from '../api/types'
+import type { Category, Item, Line, ResultInfo } from '../api/types'
 
 interface Change extends Partial<Omit<ResultInfo, 'summary'>> {
   counts?: Partial<Record<Category, number>>
@@ -13,6 +13,14 @@ export function makeResult(change: Change = {}): ResultInfo {
   return {
     id: 'r1',
     mode: 'changes',
+    names: { left: '지난달', right: '이번 달' },
+    categories: {
+      match: '일치',
+      changed: '변경',
+      left_only: '지난달에만 있음',
+      right_only: '이번 달에만 있음',
+      review: '확인 필요',
+    },
     summary: {
       total: Object.values(all).reduce((sum, count) => sum + count, 0),
       counts: all,
@@ -30,15 +38,15 @@ export function makeResult(change: Change = {}): ResultInfo {
   }
 }
 
-export function makeField(change: Partial<Field> = {}): Field {
+export function makeLine(change: Partial<Line> = {}): Line {
   return {
-    left_column: '단가',
-    right_column: '단가',
+    name: '단가',
     before: '1,000',
-    after: '1100',
+    after: '1,100',
     status: 'different',
-    amount_diff: '100',
-    rate: null,
+    difference: '+100',
+    note: '',
+    numeric: true,
     ...change,
   }
 }
@@ -47,21 +55,14 @@ export function makeItem(change: Partial<Item> = {}): Item {
   return {
     index: 0,
     category: 'changed',
-    issue: null,
-    issue_columns: [],
-    review_reason: null,
+    reason: null,
     partner_mismatch: false,
-    day_diff: null,
     key: 'A-1',
     left_numbers: [2],
     right_numbers: [3],
     left_count: 1,
     right_count: 1,
-    fields: [],
-    other_values: [],
-    left_amount: null,
-    right_amount: null,
-    amount_diff: null,
+    lines: [],
     ...change,
   }
 }

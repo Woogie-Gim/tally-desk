@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Category, ResultInfo, Side, SortKey } from '../api/types'
+import type { ResultInfo, SortKey } from '../api/types'
 import { MODE_CATEGORIES } from '../labels'
 import { canFilterColumn, filterCount, toQuery, type Filter, type View } from './filter'
 import { ItemList } from './ItemList'
@@ -8,8 +8,6 @@ const SEARCH_DELAY_MS = 300
 
 interface Props {
   result: ResultInfo
-  names: Record<Side, string>
-  categories: Record<Category, string>
   view: View
   money: number
   onChange: (view: View) => void
@@ -17,7 +15,8 @@ interface Props {
 }
 
 export function ResultTable(props: Props) {
-  const { result, names, categories, view, money, onChange, onExpired } = props
+  const { result, view, money, onChange, onExpired } = props
+  const { names, categories } = result
   const { filter } = view
   // 입력하는 동안은 요청하지 않고 멈춘 뒤 검색
   const [search, setSearch] = useState(view.search)
@@ -46,7 +45,8 @@ export function ResultTable(props: Props) {
     ['left_row', `${names.left} 행 번호`],
     ['right_row', `${names.right} 행 번호`],
   ]
-  if (result.money.length > 0 && filter !== 'issues') sorts.push(['difference', '금액 차이'])
+  if (result.money.length > 0 && filter !== 'issues')
+    sorts.push(['difference', `${result.money[money]?.word ?? '금액'} 차이`])
 
   function sortBy(sort: SortKey) {
     onChange({ ...view, sort, descending: view.sort === sort && !view.descending })
@@ -163,7 +163,6 @@ export function ResultTable(props: Props) {
         <ItemList
           key={key}
           resultId={result.id}
-          mode={result.mode}
           query={query}
           names={names}
           categories={categories}

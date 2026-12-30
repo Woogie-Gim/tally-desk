@@ -1,16 +1,13 @@
 import { memo } from 'react'
-import type { Category, Item, Mode, Side } from '../api/types'
-import { reasonOf } from '../labels'
+import type { Category, Item, Side } from '../api/types'
 import { CategoryMark } from './CategoryMark'
 import { ItemDetail } from './ItemDetail'
 import { Lines } from './Lines'
-import { itemLines } from './lineData'
 
 interface Props {
   item: Item
   position: number
   resultId: string
-  mode: Mode
   names: Record<Side, string>
   categories: Record<Category, string>
   open: boolean
@@ -26,10 +23,8 @@ function rowNumbers(numbers: number[], count: number): string {
 
 /** 스크롤할 때 이미 그린 줄은 다시 그리지 않음 */
 export const ItemRow = memo(function ItemRow(props: Props) {
-  const { item, position, mode, names, categories, open, onToggle } = props
-  const { category } = item
-  const lines = itemLines(item, mode)
-  const reason = reasonOf(item)
+  const { item, position, names, categories, open, onToggle } = props
+  const { category, lines, reason } = item
   const rows = item.left_count + item.right_count
   return (
     <>

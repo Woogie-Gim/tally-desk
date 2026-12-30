@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { fetchTemplates, toApiError, type ApiError } from '../api/client'
-import type { Mode, Template } from '../api/types'
+import type { Mode, Side, Template } from '../api/types'
 import { Busy } from '../components/Busy'
 import { ErrorNotice } from '../components/ErrorNotice'
 import { MODES, MODE_NAMES } from '../labels'
@@ -9,7 +9,8 @@ export interface Method {
   mode: Mode
   templateId: string | null
   name: string
-  labels: { left: string; right: string }
+  labels: Record<Side, string>
+  terms: Record<Side, [string, string]>
 }
 
 interface Props {
@@ -18,6 +19,17 @@ interface Props {
 }
 
 const DEFAULT_LABELS = { left: '왼쪽 파일', right: '오른쪽 파일' }
+const DEFAULT_TERMS: Method['terms'] = { left: ['입금', '출금'], right: ['입금', '출금'] }
+
+function toMethod(template: Template): Method {
+  return {
+    mode: template.mode,
+    templateId: template.id,
+    name: template.name,
+    labels: { left: template.left_label, right: template.right_label },
+    terms: { left: template.left_terms, right: template.right_terms },
+  }
+}
 
 export function MethodStep({ method, onSelect }: Props) {
   const [templates, setTemplates] = useState<Template[] | null>(null)
@@ -57,14 +69,7 @@ export function MethodStep({ method, onSelect }: Props) {
               type="button"
               className="card"
               aria-pressed={method?.templateId === template.id}
-              onClick={() =>
-                onSelect({
-                  mode: template.mode,
-                  templateId: template.id,
-                  name: template.name,
-                  labels: { left: template.left_label, right: template.right_label },
-                })
-              }
+              onClick={() => onSelect(toMethod(template))}
             >
               <strong>{template.name}</strong>
               <span>{template.description}</span>
@@ -82,7 +87,15 @@ export function MethodStep({ method, onSelect }: Props) {
               type="button"
               className="card"
               aria-pressed={method?.templateId === null && method.mode === mode}
-              onClick={() => onSelect({ mode, templateId: null, name, labels: DEFAULT_LABELS })}
+              onClick={() =>
+                onSelect({
+                  mode,
+                  templateId: null,
+                  name,
+                  labels: DEFAULT_LABELS,
+                  terms: DEFAULT_TERMS,
+                })
+              }
             >
               <strong>{name}</strong>
               <span>{description}</span>

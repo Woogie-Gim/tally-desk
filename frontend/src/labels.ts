@@ -1,14 +1,4 @@
-import type {
-  Category,
-  ColumnKind,
-  Item,
-  Mode,
-  RateProblem,
-  ReviewReason,
-  Rules,
-  Side,
-  SourceInfo,
-} from './api/types'
+import type { Category, ColumnKind, Mode, Rules } from './api/types'
 
 export const MODES: { mode: Mode; name: string; description: string }[] = [
   {
@@ -75,58 +65,4 @@ export const CATEGORY_ICONS: Record<Category, string> = {
   left_only: '◀',
   right_only: '▶',
   review: '?',
-}
-
-export function categoryNames(mode: Mode, names: Record<Side, string>): Record<Category, string> {
-  return {
-    match: '일치',
-    changed: mode === 'sums' ? '합계 다름' : '변경',
-    left_only: `${names.left}에만 있음`,
-    right_only: `${names.right}에만 있음`,
-    review: '확인 필요',
-  }
-}
-
-/** 템플릿이 없을 때 결과에 쓸 이름. 두 파일 이름이 같으면 어느 쪽인지 덧붙임 */
-export function sourceNames(left: SourceInfo, right: SourceInfo): Record<Side, string> {
-  const name = ({ label }: SourceInfo) => label.replace(/\.(xlsx|csv)$/i, '') || label
-  const names = { left: name(left), right: name(right) }
-  return names.left === names.right
-    ? { left: `${names.left} (왼쪽)`, right: `${names.right} (오른쪽)` }
-    : names
-}
-
-const REVIEW_REASONS: Record<ReviewReason, string> = {
-  same_rows: '금액과 날짜가 같은 행이 여러 건이라 어느 것끼리 짝인지 정할 수 없습니다.',
-  date_name_conflict:
-    '날짜가 가장 가까운 후보와 거래처명이 가장 비슷한 후보가 서로 달라 하나로 정하지 않았습니다.',
-  no_clear_winner: '금액과 날짜가 맞는 후보가 여러 건이라 하나를 고를 수 없습니다.',
-  incomplete_sum: '금액을 알 수 없는 행이 섞여 있어 합계를 확정할 수 없습니다.',
-}
-
-export const RATE_PROBLEMS: Record<RateProblem, string> = {
-  previous_zero: '이전 값이 0입니다',
-  previous_blank: '이전 값이 비어 있습니다',
-  new_blank: '새 값이 비어 있습니다',
-  not_number: '숫자가 아닌 값이 있습니다',
-}
-
-/** 확인 필요나 데이터 문제로 나눈 이유. 해당하지 않으면 null */
-export function reasonOf(item: Item): string | null {
-  if (item.review_reason) return REVIEW_REASONS[item.review_reason]
-  const columns = item.issue_columns.join(', ')
-  switch (item.issue) {
-    case 'blank_key':
-      return `${columns} 값이 비어 있어 짝을 찾을 수 없습니다.`
-    case 'duplicate_key':
-      return `${columns} 값이 같은 행이 여러 번 나와 어느 행끼리 비교할지 정할 수 없습니다.`
-    case 'invalid_value':
-      return `${columns} 값이 비었거나 금액, 날짜로 읽을 수 없습니다.`
-    case 'both_amounts':
-      return `${columns}에 모두 금액이 있어 들어온 돈인지 나간 돈인지 알 수 없습니다.`
-    case 'no_amount':
-      return `${columns}이 모두 비었거나 0입니다.`
-    default:
-      return null
-  }
 }

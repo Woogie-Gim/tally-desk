@@ -6,14 +6,14 @@ import { formatShare } from './format'
 
 interface Props {
   result: ResultInfo
-  categories: Record<Category, string>
   filter: Filter
   onFilter: (filter: Filter) => void
 }
 
 /** 분류별 비율을 막대 하나로 표시. 적은 분류도 누를 수 있게 최소 너비를 둠 */
-export function ShareChart({ result, categories, filter, onFilter }: Props) {
+export function ShareChart({ result, filter, onFilter }: Props) {
   const { total, counts } = result.summary
+  const { categories } = result
   if (total === 0) return null
   const shown = MODE_CATEGORIES[result.mode].filter((category) => counts[category] > 0)
   const describe = (category: Category) =>

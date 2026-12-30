@@ -12,7 +12,7 @@ import { Busy } from './components/Busy'
 import { ErrorNotice } from './components/ErrorNotice'
 import { FilePicker } from './components/FilePicker'
 import { PreviewPanel } from './components/PreviewPanel'
-import { sourceNames } from './labels'
+import { PrivacyNotice } from './components/PrivacyNotice'
 import { ResultStep } from './result/ResultStep'
 import { toDraft, toPrevious, toSettings, type Draft } from './settings'
 import { MethodStep, type Method } from './steps/MethodStep'
@@ -172,7 +172,12 @@ export function App() {
     setComparing(true)
     setError(null)
     try {
-      const next = await runCompare({ left: request.left, right: request.right, settings })
+      const next = await runCompare({
+        left: request.left,
+        right: request.right,
+        template_id: request.template_id,
+        settings,
+      })
       clearResult()
       setResult(next)
       setStep(4)
@@ -199,12 +204,7 @@ export function App() {
         )}
       </header>
       <main>
-        <p className="notice notice-warning">
-          <strong>실제 개인정보를 올리지 마세요.</strong> 데모 서비스이므로 가상 데이터만 사용해
-          주세요. 파일은 서버 메모리에만 두고 올린 때부터 30분 뒤 삭제합니다. 비교 결과에는 파일의
-          값이 들어 있으며 비교한 때부터 30분 뒤 삭제하므로, 파일의 값은 올린 뒤 최대 1시간쯤 남을
-          수 있습니다. 처음부터 다시 시작을 누르면 바로 삭제합니다.
-        </p>
+        <PrivacyNotice compact={step > 0} />
         <nav aria-label="진행 단계">
           <ol className="steps">
             {STEPS.map((name, index) => (
@@ -264,7 +264,7 @@ export function App() {
             })}
           </div>
         )}
-        {step === 3 && left && right && (
+        {step === 3 && method && left && right && (
           <>
             {!draft && !error && <Busy>알맞은 열을 찾는 중</Busy>}
             {draft && (
@@ -273,6 +273,7 @@ export function App() {
                   draft={draft}
                   columns={{ left: left.preview.columns, right: right.preview.columns }}
                   labels={labels}
+                  terms={method.terms}
                   onChange={(next) => {
                     clearResult()
                     if (suggested) setSuggested({ ...suggested, draft: next })
@@ -286,7 +287,6 @@ export function App() {
           <ResultStep
             key={result.id}
             result={result}
-            names={method?.templateId ? labels : sourceNames(left, right)}
             onCompareAgain={() => go(3)}
             onUploadAgain={uploadAgain}
           />

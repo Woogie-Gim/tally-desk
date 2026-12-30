@@ -1,9 +1,10 @@
 from decimal import Decimal
 
+import pytest
 from compare_helpers import table
 
 from app.compare.models import ColumnPair, CompareMode, SingleAmount, SplitAmount
-from app.compare.money import MoneyTotals, total_money
+from app.compare.money import MoneyTotals, OneSidedTotals, total_money
 from app.compare.settings import CompareSettings, run_compare
 from app.normalize import ColumnKind
 from app.table import Table
@@ -19,7 +20,7 @@ def totals(left: Table, right: Table, settings: CompareSettings) -> tuple[MoneyT
 
 
 def numbers(item: MoneyTotals) -> tuple[Decimal, ...]:
-    return (item.net, item.increase, item.decrease, item.left_only, item.right_only)
+    return (item.net, item.increase, item.decrease, item.left_only.net, item.right_only.net)
 
 
 def test_금액_열마다_순_차이와_증가와_감소를_따로_계산한다() -> None:
@@ -107,6 +108,49 @@ def test_합산_대조는_양쪽에_모두_있는_묶음만_더한다() -> None:
 
     # A는 70과 90. C는 금액을 모르는 행이 있어 확인 필요라 빠짐
     assert numbers(total) == (20, 20, 0, 5, 7)
+
+
+def one_sided(plus: int, minus: int, split: bool) -> OneSidedTotals:
+    return OneSidedTotals(Decimal(plus), Decimal(minus), split)
+
+
+@pytest.mark.parametrize("mode", [CompareMode.AMOUNTS, CompareMode.SUMS])
+def test_한쪽에만_있는_입금과_출금은_금액이_같아도_상쇄하지_않는다(mode: CompareMode) -> None:
+    bank = table(
+        "코드 일자 입금 출금",
+        ("A", "2026-01-05", 330, None),
+        ("A", "2026-01-06", 0, 330),
+        ("B", "2026-01-07", None, 5),
+    )
+    book = table(
+        "코드 일자 차변 대변", ("C", "2026-03-01", 70, None), ("C", "2026-03-02", None, 70)
+    )
+    settings = CompareSettings(
+        mode,
+        (KEY,),
+        left_amount=SplitAmount("입금", "출금"),
+        right_amount=SplitAmount("차변", "대변"),
+        left_date="일자",
+        right_date="일자",
+    )
+
+    (total,) = totals(bank, book, settings)
+
+    assert total.left_only == one_sided(330, 335, split=True)
+    assert total.right_only == one_sided(70, 70, split=True)
+    assert (total.left_only.net, total.right_only.net) == (-5, 0)
+
+
+@pytest.mark.parametrize("mode", [CompareMode.CHANGES, CompareMode.SUMS])
+def test_한_열에_섞인_양수와_음수도_나눠_더한다(mode: CompareMode) -> None:
+    left = table("코드 금액", ("A", 500), ("B", -500), ("C", "(20)"))
+    right = table("코드 금액", ("D", 9))
+    pair = ColumnPair("금액", "금액", ColumnKind.AMOUNT)
+
+    (total,) = totals(left, right, CompareSettings(mode, (KEY,), (pair,), **AMOUNT))
+
+    assert total.left_only == one_sided(500, -520, split=False)
+    assert total.right_only == one_sided(9, 0, split=False)
 
 
 def test_금액_열이_없으면_합계도_없다() -> None:

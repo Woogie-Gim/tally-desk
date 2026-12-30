@@ -4,6 +4,7 @@ description = "직원별로 지난달과 달라진 급여 항목, 입사자와 �
 mode = "changes"
 left_label = "지난달"
 right_label = "이번 달"
+before_after = true
 
 [[keys]]
 names = ["사번", "사원번호", "직원번호"]

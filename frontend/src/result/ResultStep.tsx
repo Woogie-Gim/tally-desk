@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { ResultInfo, Side } from '../api/types'
-import { categoryNames } from '../labels'
+import { useCallback, useEffect, useState } from 'react'
+import type { ResultInfo } from '../api/types'
 import { FIRST_VIEW, type Filter } from './filter'
 import { ResultTable } from './ResultTable'
 import { ShareChart } from './ShareChart'
@@ -8,22 +7,16 @@ import { SummaryCards } from './SummaryCards'
 
 interface Props {
   result: ResultInfo
-  names: Record<Side, string>
   onCompareAgain: () => void
   onUploadAgain: () => void
 }
 
-export function ResultStep(props: Props) {
-  const { result, onCompareAgain, onUploadAgain } = props
-  const { summary } = result
+export function ResultStep({ result, onCompareAgain, onUploadAgain }: Props) {
+  const { summary, names } = result
   const [view, setView] = useState(FIRST_VIEW)
   const [money, setMoney] = useState(result.main_money)
   const [expired, setExpired] = useState(false)
   const [expiresAt] = useState(() => new Date(Date.now() + result.expires_in * 1000))
-  const { left, right } = props.names
-  // 표의 줄이 매번 다시 그려지지 않도록 이름 객체를 고정
-  const names = useMemo(() => ({ left, right }), [left, right])
-  const categories = useMemo(() => categoryNames(result.mode, names), [result.mode, names])
   const onExpired = useCallback(() => setExpired(true), [])
 
   useEffect(() => {
@@ -61,14 +54,12 @@ export function ResultStep(props: Props) {
     <>
       <SummaryCards
         result={result}
-        names={names}
-        categories={categories}
         filter={view.filter}
         money={money}
         onFilter={show}
         onMoney={setMoney}
       />
-      <ShareChart result={result} categories={categories} filter={view.filter} onFilter={show} />
+      <ShareChart result={result} filter={view.filter} onFilter={show} />
       <div className="extra" role="group" aria-label="보조 정보">
         <span>
           입력 데이터: {names.left} {summary.left_rows.toLocaleString()}행, {names.right}{' '}
@@ -102,8 +93,6 @@ export function ResultStep(props: Props) {
       </div>
       <ResultTable
         result={result}
-        names={names}
-        categories={categories}
         view={view}
         money={money}
         onChange={setView}
