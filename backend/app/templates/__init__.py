@@ -58,15 +58,21 @@ class Template(ColumnNames):
     values: tuple[ValueRule, ...] = ()
     amount_tolerance: Decimal = Field(default=Decimal(0), ge=0)
     day_tolerance: int = Field(default=0, ge=0)
+    change_rate: bool = False
 
 
 def _read(path: Path) -> dict:
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+class DefaultNames(ColumnNames):
+    # 금액 열이 여러 개일 때 요약에 먼저 보여줄 열
+    main_amount: tuple[str, ...] = ()
+
+
 @cache
-def default_names() -> ColumnNames:
-    return ColumnNames.model_validate(_read(_DIRECTORY / f"{_DEFAULT_FILE}.toml"))
+def default_names() -> DefaultNames:
+    return DefaultNames.model_validate(_read(_DIRECTORY / f"{_DEFAULT_FILE}.toml"))
 
 
 @cache

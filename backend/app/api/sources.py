@@ -1,5 +1,5 @@
 from collections.abc import Iterable
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import unquote
 
 from fastapi import APIRouter, Header, Request
@@ -55,6 +55,8 @@ class Preview(BaseModel):
 
 class SourceInfo(BaseModel):
     id: str
+    # 구글시트는 화면에 보이는 값이라 반올림 안내가 필요
+    origin: Literal["file", "google_sheet"]
     label: str
     format: str
     sheets: list[str]
@@ -66,7 +68,13 @@ class GoogleSheetRequest(BaseModel):
     url: str = Field(max_length=2000)
 
 
-class PreviewRequest(BaseModel):
+class SourceRef(BaseModel):
+    """ID는 접속 로그에 남지 않도록 주소가 아닌 본문으로 받음."""
+
+    source_id: str = Field(max_length=100)
+
+
+class PreviewRequest(SourceRef):
     sheet: str | None = Field(default=None, max_length=200)
     header_row: int | None = Field(default=None, ge=1)
 
@@ -126,7 +134,10 @@ def _empty_preview(sheet: str, error: ReadError) -> Preview:
     )
 
 
-def _add_source(state: AppState, filename: str, data: bytes, label: str | None) -> SourceInfo:
+def _add_source(
+    state: AppState, filename: str, data: bytes, origin: Literal["file", "google_sheet"]
+) -> SourceInfo:
+    label = "구글시트" if origin == "google_sheet" else filename
     source = SourceFile(filename, data, label)
     try:
         preview = make_preview(source.sheet(), None)
@@ -138,6 +149,7 @@ def _add_source(state: AppState, filename: str, data: bytes, label: str | None) 
     source_id = state.store.put(source, source.parts())
     return SourceInfo(
         id=source_id,
+        origin=origin,
         label=source.label,
         format=source.format,
         sheets=list(source.sheet_names),
@@ -160,9 +172,9 @@ def load_sheet(state: AppState, source_id: str, name: str | None) -> tuple[Sourc
     return source, sheet
 
 
-def _preview_source(state: AppState, source_id: str, request: PreviewRequest) -> Preview:
+def _preview_source(state: AppState, request: PreviewRequest) -> Preview:
     try:
-        _, sheet = load_sheet(state, source_id, request.sheet)
+        _, sheet = load_sheet(state, request.source_id, request.sheet)
     except ReadError as error:
         return _empty_preview(request.sheet or "", error)
     return make_preview(sheet, request.header_row)
@@ -178,20 +190,20 @@ async def upload_file(
     남지 않도록 주소가 아닌 헤더(퍼센트 인코딩)로 받음.
     """
     data = await read_limited(request.stream(), request.headers.get("content-length"))
-    return await state.worker.run(_add_source, state, unquote(x_filename), data, None)
+    return await state.worker.run(_add_source, state, unquote(x_filename), data, "file")
 
 
 @router.post("/google-sheet")
 async def load_google_sheet(body: GoogleSheetRequest, state: State) -> SourceInfo:
     data = await download_csv(state.http, parse_link(body.url))
-    return await state.worker.run(_add_source, state, "sheet.csv", data, "구글시트")
+    return await state.worker.run(_add_source, state, "sheet.csv", data, "google_sheet")
 
 
-@router.post("/{source_id}/preview")
-async def preview_source(source_id: str, body: PreviewRequest, state: State) -> Preview:
-    return await state.worker.run(_preview_source, state, source_id, body)
+@router.post("/preview")
+async def preview_source(body: PreviewRequest, state: State) -> Preview:
+    return await state.worker.run(_preview_source, state, body)
 
 
-@router.delete("/{source_id}", status_code=204)
-async def delete_source(source_id: str, state: State) -> None:
-    state.store.delete(source_id)
+@router.post("/discard", status_code=204)
+async def discard_source(body: SourceRef, state: State) -> None:
+    state.store.delete(body.source_id)

@@ -18,6 +18,11 @@ from app.store import MemoryStore
 MB = 1024 * 1024
 
 
+def preview_of(client: TestClient, source: dict, **change: object) -> dict:
+    body = {"source_id": source["id"], **change}
+    return client.post("/api/sources/preview", json=body).json()
+
+
 def test_올린_파일의_시트와_미리보기를_돌려준다(client: TestClient) -> None:
     data = make_xlsx(["1월 명단"], [], ["사번", "이름"], *[[f"{i:05}", "가"] for i in range(30)])
 
@@ -25,6 +30,7 @@ def test_올린_파일의_시트와_미리보기를_돌려준다(client: TestCli
 
     assert response.status_code == 200
     body = response.json()
+    assert body["origin"] == "file"
     assert (body["label"], body["format"], body["sheets"]) == ("1월 명단.xlsx", "xlsx", ["Sheet"])
     assert body["expires_in"] == 30 * 60
     preview = body["preview"]
@@ -49,7 +55,9 @@ def test_헤더_행을_바꿔도_파일을_다시_읽지_않는다(
         raise AssertionError("파일을 다시 읽음")
 
     monkeypatch.setattr(sources, "read_sheet", fail)
-    preview = client.post(f"/api/sources/{source['id']}/preview", json={"header_row": 2}).json()
+    preview = client.post(
+        "/api/sources/preview", json={"source_id": source["id"], "header_row": 2}
+    ).json()
 
     assert [column["name"] for column in preview["columns"]] == ["다", "라"]
     assert (preview["guessed_header_row"], preview["data_rows"]) == (1, 1)
@@ -65,7 +73,9 @@ def test_첫_시트가_비어도_다른_시트를_고를_수_있다(client: Test
 
     source = upload(client, "a.xlsx", buffer.getvalue()).json()
     assert source["preview"]["problem"]["code"] == "empty_sheet"
-    preview = client.post(f"/api/sources/{source['id']}/preview", json={"sheet": "자료"}).json()
+    preview = client.post(
+        "/api/sources/preview", json={"source_id": source["id"], "sheet": "자료"}
+    ).json()
 
     assert (preview["problem"], preview["data_rows"]) == (None, 1)
 
@@ -73,7 +83,9 @@ def test_첫_시트가_비어도_다른_시트를_고를_수_있다(client: Test
 def test_데이터가_없는_헤더_행을_고르면_이유와_미리보기를_함께_준다(client: TestClient) -> None:
     source = upload(client, "a.csv", b"a,b\n1,2\n").json()
 
-    preview = client.post(f"/api/sources/{source['id']}/preview", json={"header_row": 3}).json()
+    preview = client.post(
+        "/api/sources/preview", json={"source_id": source["id"], "header_row": 3}
+    ).json()
 
     assert preview["problem"]["code"] == "header_not_found"
     assert len(preview["rows"]) == 2
@@ -145,9 +157,9 @@ def test_크기를_알리지_않아도_10MB를_넘는_순간_받기를_멈춘다
 def test_만료된_ID와_없는_ID를_구분해_알린다(client: TestClient, clock: FakeClock) -> None:
     source = upload(client, "a.csv", b"a\n1\n").json()
 
-    missing = client.post("/api/sources/unknown/preview", json={})
+    missing = client.post("/api/sources/preview", json={"source_id": "unknown"})
     clock.now = 30 * 60
-    expired = client.post(f"/api/sources/{source['id']}/preview", json={})
+    expired = client.post("/api/sources/preview", json={"source_id": source["id"]})
 
     assert (missing.status_code, missing.json()["error"]["code"]) == (404, "not_found")
     assert (expired.status_code, expired.json()["error"]["code"]) == (410, "expired")
@@ -156,8 +168,8 @@ def test_만료된_ID와_없는_ID를_구분해_알린다(client: TestClient, cl
 def test_지운_파일은_더_쓸_수_없다(client: TestClient, store: MemoryStore) -> None:
     source = upload(client, "a.csv", b"a\n1\n").json()
 
-    assert client.delete(f"/api/sources/{source['id']}").status_code == 204
-    assert client.post(f"/api/sources/{source['id']}/preview", json={}).status_code == 404
+    assert client.post("/api/sources/discard", json={"source_id": source["id"]}).status_code == 204
+    assert client.post("/api/sources/preview", json={"source_id": source["id"]}).status_code == 404
     assert store.used_bytes() == 0
 
 

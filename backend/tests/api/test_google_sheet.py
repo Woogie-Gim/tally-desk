@@ -45,6 +45,7 @@ def test_공개_시트를_새로_조립한_주소로_불러온다() -> None:
         response = load(client)
 
     assert response.status_code == 200
+    assert response.json()["origin"] == "google_sheet"
     assert response.json()["preview"]["rows"][1]["values"] == ["00123", "김하늘"]
     assert requested == [EXPORT, download]
 

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 import httpx2
 from fastapi import FastAPI
 
-from app.api import compare, health, sources
+from app.api import compare, health, results, sources
 from app.api.errors import install_error_handlers
 from app.api.state import AppState
 from app.store import MemoryStore
@@ -54,7 +54,7 @@ def create_app(
         lifespan=lifespan,
     )
     install_error_handlers(app)
-    for module in (health, sources, compare):
+    for module in (health, sources, compare, results):
         app.include_router(module.router, prefix="/api")
     return app
 

@@ -27,6 +27,7 @@ def suggest_settings(
         {
             "amount_tolerance": template.amount_tolerance,
             "day_tolerance": template.day_tolerance,
+            "change_rate": template.change_rate,
         }
         if template
         else {}

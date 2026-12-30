@@ -1,5 +1,6 @@
 """비교 설정의 요청과 응답 모양. 엔진 자료형과 서로 바꿈."""
 
+from dataclasses import asdict
 from decimal import Decimal
 from typing import Annotated, Literal
 
@@ -71,6 +72,7 @@ class SettingsModel(BaseModel):
     rules: RulesModel = RulesModel()
     amount_tolerance: Decimal = Field(default=Decimal(0), ge=0, le=Decimal(10) ** 15)
     day_tolerance: int = Field(default=0, ge=0, le=366)
+    change_rate: bool = False
 
     def to_engine(self) -> CompareSettings:
         return CompareSettings(
@@ -86,6 +88,7 @@ class SettingsModel(BaseModel):
             rules=NormalizeRules(**self.rules.model_dump()),
             amount_tolerance=self.amount_tolerance,
             day_tolerance=self.day_tolerance,
+            change_rate=self.change_rate,
         )
 
     @classmethod
@@ -99,8 +102,10 @@ class SettingsModel(BaseModel):
             ),
             date=ColumnSides(left=settings.left_date, right=settings.right_date),
             partner=ColumnSides(left=settings.left_partner, right=settings.right_partner),
+            rules=RulesModel(**asdict(settings.rules)),
             amount_tolerance=settings.amount_tolerance,
             day_tolerance=settings.day_tolerance,
+            change_rate=settings.change_rate,
         )
 
 

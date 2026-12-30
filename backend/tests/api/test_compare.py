@@ -69,63 +69,49 @@ def test_입출금_두_열_통장과_금액_한_열_장부를_추천_설정으�
         "total": 4,
         "counts": {"match": 3, "changed": 0, "left_only": 0, "right_only": 1, "review": 0},
         "issue_rows": 2,
+        "issues": 2,
         "left_rows": 5,
         "right_rows": 4,
         "partner_mismatches": 1,
     }
-    items = client.get(f"/api/results/{result['id']}/items").json()["items"]
+    ref = {"result_id": result["id"]}
+    items = client.post("/api/results/items", json=ref).json()["items"]
+    # 기본 순서는 확인할 항목부터
     assert [
         (i["category"], i["left_amount"], i["day_diff"], i["partner_mismatch"]) for i in items
     ] == [
+        ("right_only", None, None, False),
         ("match", "1000", 0, False),
         ("match", "-2000", 1, False),
         ("match", "300", 0, True),
-        ("right_only", None, None, False),
     ]
-    issues = client.get(f"/api/results/{result['id']}/issues").json()["issues"]
+    issues = client.post("/api/results/items", json={**ref, "query": {"issues": True}}).json()
+    assert [(i["issue"], i["issue_columns"], i["left_numbers"]) for i in issues["items"]] == [
+        ("both_amounts", ["입금액", "출금액"], [5]),
+        ("no_amount", ["입금액", "출금액"], [6]),
+    ]
     # 입금과 출금 원본 값을 모두 보존
-    assert [(i["code"], i["left_columns"], i["left_rows"]) for i in issues] == [
-        (
-            "both_amounts",
-            ["입금액", "출금액"],
-            [{"number": 5, "values": ["2026-01-08", "이상", "5", "5"]}],
-        ),
-        (
-            "no_amount",
-            ["입금액", "출금액"],
-            [{"number": 6, "values": ["2026-01-09", "없음", "", ""]}],
-        ),
-    ]
+    detail = client.post("/api/results/detail", json={**ref, "issues": True, "index": 0}).json()
+    assert detail["left"]["rows"] == [{"number": 5, "values": ["2026-01-08", "이상", "5", "5"]}]
 
 
-def test_변경_비교_결과를_분류와_쪽으로_나눠_조회한다(client: TestClient) -> None:
-    left = source(client, "사번,금액\n00123,100\n123,200\n002,5\n001,7\n")
-    right = source(client, "사번,금액\n00123,150\n123,200\n002,6\n003,7\n")
-
-    result = compare(client, left, right, mode="changes", keys=[KEY], values=[PAY])
-    url = f"/api/results/{result['id']}"
-
-    assert result["summary"]["counts"] == {
-        "match": 1,
-        "changed": 2,
-        "left_only": 1,
-        "right_only": 1,
-        "review": 0,
+def test_이전_설정을_보내면_사라진_열만_다시_추천한다(client: TestClient) -> None:
+    before = source(client, "사번,이름,금액\n1,가,2\n")
+    after = source(client, "사번,성명,금액\n1,가,2\n")
+    body = {"left": after, "right": before, "mode": "changes"}
+    previous = {
+        "settings": {"mode": "changes", "keys": [KEY], "values": [{**PAY, "kind": "text"}]},
+        "left_columns": ["사번", "이름", "금액"],
+        "right_columns": ["사번", "이름", "금액"],
     }
-    assert client.get(url).json() == result
-    page = client.get(
-        f"{url}/items", params={"category": "changed", "offset": 1, "limit": 1}
-    ).json()
-    assert page["total"] == 2
-    assert page["items"][0]["changes"] == [
-        {
-            "left_column": "금액",
-            "right_column": "금액",
-            "before": "5",
-            "after": "6",
-            "amount_diff": "1",
-        }
-    ]
+
+    fresh = client.post("/api/settings/suggest", json=body).json()
+    kept = client.post("/api/settings/suggest", json={**body, "previous": previous}).json()
+    other = {**previous, "settings": {**previous["settings"], "mode": "roster"}}
+    changed_mode = client.post("/api/settings/suggest", json={**body, "previous": other}).json()
+
+    assert kept["values"] == [{**PAY, "kind": "text"}]
+    assert changed_mode == fresh != kept
 
 
 def test_설정만_바꿔_다시_비교해도_파일을_다시_읽지_않는다(
@@ -192,22 +178,25 @@ def test_빠진_설정을_원인과_해결_방법으로_알린다(
 def test_결과는_30분_뒤_만료되고_없는_결과와_구분된다(client: TestClient, clock: FakeClock) -> None:
     ref = source(client, "사번\n1\n")
     result = compare(client, ref, ref, mode="roster", keys=[KEY])
-    url = f"/api/results/{result['id']}"
+    paths = ("summary", "items", "detail")
 
+    def statuses(result_id: str) -> list[int]:
+        body = {"result_id": result_id, "index": 0}
+        return [client.post(f"/api/results/{path}", json=body).status_code for path in paths]
+
+    assert statuses(result["id"]) == [200, 200, 200]
     # 파일 ID로 결과를 조회할 수 없음
-    assert client.get(f"/api/results/{ref['source_id']}").status_code == 404
-    assert client.get("/api/results/unknown").status_code == 404
+    assert statuses(ref["source_id"]) == statuses("unknown") == [404, 404, 404]
     clock.now = 30 * 60
-    for path in ("", "/items", "/issues"):
-        assert client.get(url + path).status_code == 410
+    assert statuses(result["id"]) == [410, 410, 410]
 
 
 def test_결과를_지울_수_있다(client: TestClient) -> None:
     ref = source(client, "사번\n1\n")
-    result = compare(client, ref, ref, mode="roster", keys=[KEY])
+    body = {"result_id": compare(client, ref, ref, mode="roster", keys=[KEY])["id"]}
 
-    assert client.delete(f"/api/results/{result['id']}").status_code == 204
-    assert client.get(f"/api/results/{result['id']}").status_code == 404
+    assert client.post("/api/results/discard", json=body).status_code == 204
+    assert client.post("/api/results/summary", json=body).status_code == 404
 
 
 def test_만료된_파일로는_비교할_수_없다(client: TestClient, clock: FakeClock) -> None:

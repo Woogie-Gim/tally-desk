@@ -4,6 +4,7 @@ description = "품목별로 바뀐 단가와 추가, 삭제된 품목을 찾습�
 mode = "changes"
 left_label = "이전 단가표"
 right_label = "새 단가표"
+change_rate = true
 
 [[keys]]
 names = ["품번", "품목코드", "상품코드", "제품코드", "자재코드", "SKU"]
