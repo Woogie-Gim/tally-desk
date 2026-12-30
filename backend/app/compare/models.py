@@ -38,6 +38,19 @@ class Category(StrEnum):
     REVIEW = "review"
 
 
+class ReviewReason(StrEnum):
+    """확인 필요로 둔 이유."""
+
+    # 금액, 날짜, 거래처명이 같아 구별할 수 없는 행이 여러 건
+    SAME_ROWS = "same_rows"
+    # 날짜가 가까운 후보와 거래처명이 비슷한 후보가 다름
+    DATE_NAME_CONFLICT = "date_name_conflict"
+    # 날짜와 거래처명으로 후보 하나를 고를 수 없음
+    NO_CLEAR_WINNER = "no_clear_winner"
+    # 금액을 알 수 없는 행이 있어 합계를 믿을 수 없음
+    INCOMPLETE_SUM = "incomplete_sum"
+
+
 class IssueCode(StrEnum):
     # 기준 값이 비어 있음
     BLANK_KEY = "blank_key"
@@ -112,6 +125,7 @@ class ResultItem:
     day_diff: int | None = None
     # 금액과 날짜로 맞췄지만 거래처명이 많이 다름
     partner_mismatch: bool = False
+    review_reason: ReviewReason | None = None
 
     @property
     def amount_diff(self) -> Decimal | None:

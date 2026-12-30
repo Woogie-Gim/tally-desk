@@ -16,6 +16,7 @@ from app.compare.models import (
     CompareResult,
     DataIssue,
     IssueCode,
+    ReviewReason,
     SingleAmount,
     SplitAmount,
 )
@@ -251,6 +252,26 @@ def test_입금과_출금에_같은_열을_고르면_거부한다() -> None:
         compare_amounts(
             source, source, AmountPair(SplitAmount("금액", "금액"), SingleAmount("금액")), DATE
         )
+
+
+@pytest.mark.parametrize(
+    ("right_rows", "reason"),
+    [
+        ([("2026-01-05", 1000, "한빛상사")] * 2, ReviewReason.SAME_ROWS),
+        (
+            [("2026-01-05", 1000, "누리마트"), ("2026-01-06", 1000, "한빛상사")],
+            ReviewReason.DATE_NAME_CONFLICT,
+        ),
+        (
+            [("2026-01-05", 1000, "가온상회"), ("2026-01-05", 1000, "누리마트")],
+            ReviewReason.NO_CLEAR_WINNER,
+        ),
+    ],
+)
+def test_확인_필요로_둔_이유를_남긴다(right_rows: list, reason: ReviewReason) -> None:
+    result = match(ledger(("2026-01-05", 1000, "한빛상사")), ledger(*right_rows), days=1)
+
+    assert [item.review_reason for item in result.items] == [reason]
 
 
 def test_금액_차이로는_후보를_고르지_않는다() -> None:

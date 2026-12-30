@@ -16,6 +16,7 @@ from app.compare.models import (
     DataIssue,
     IssueCode,
     ResultItem,
+    ReviewReason,
     row_order,
 )
 from app.normalize import DEFAULT_RULES, NormalizeRules
@@ -83,7 +84,7 @@ def _to_item(
     left = left_rows if isinstance(left_rows, tuple) else ()
     right = right_rows if isinstance(right_rows, tuple) else ()
     if incomplete:
-        return ResultItem(Category.REVIEW, left, right)
+        return ResultItem(Category.REVIEW, left, right, review_reason=ReviewReason.INCOMPLETE_SUM)
     if not right:
         return ResultItem(Category.LEFT_ONLY, left, left_amount=left_sum)
     if not left:

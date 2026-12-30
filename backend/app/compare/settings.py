@@ -34,6 +34,8 @@ class CompareSettings:
     rules: NormalizeRules = field(default_factory=NormalizeRules)
     amount_tolerance: Decimal = Decimal(0)
     day_tolerance: int = 0
+    # 변경 비교의 금액 열에 증감률을 표시
+    change_rate: bool = False
 
 
 def run_compare(left: Table, right: Table, settings: CompareSettings) -> CompareResult:

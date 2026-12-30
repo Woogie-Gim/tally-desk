@@ -20,6 +20,7 @@ from app.compare.models import (
     DataIssue,
     IssueCode,
     ResultItem,
+    ReviewReason,
     row_order,
 )
 from app.compare.similarity import partner_name_key, similarity
@@ -245,6 +246,16 @@ def _confirm_matches(left_nodes: list[_Node]) -> list[ResultItem]:
     return items
 
 
+def _review_reason(node: _Node) -> ReviewReason:
+    if len(node.rows) > 1:
+        return ReviewReason.SAME_ROWS
+    best = node.candidates[_next_open(node.candidates, node.first)]
+    closest_name = node.by_name[_next_open(node.by_name, node.first_name)]
+    if closest_name.day_gap > best.day_gap and _clearly_closer_name(closest_name, best):
+        return ReviewReason.DATE_NAME_CONFLICT
+    return ReviewReason.NO_CLEAR_WINNER
+
+
 def _classify_rest(left_nodes: list[_Node], right_nodes: list[_Node]) -> list[ResultItem]:
     """후보가 남은 행은 서로 얽힌 것끼리 묶어 확인 필요로, 나머지는 한쪽에만 있음으로 분류."""
     items = []
@@ -267,14 +278,22 @@ def _classify_rest(left_nodes: list[_Node], right_nodes: list[_Node]) -> list[Re
         stack = [start]
         left_rows: list[int] = []
         right_rows: list[int] = []
+        reasons: set[ReviewReason] = set()
         while stack:
             node = stack.pop()
+            reasons.add(_review_reason(node))
             (left_rows if node in lefts else right_rows).extend(node.rows)
             for candidate in node.candidates:
                 if not candidate.node.confirmed and candidate.node not in visited:
                     visited.add(candidate.node)
                     stack.append(candidate.node)
         items.append(
-            ResultItem(Category.REVIEW, tuple(sorted(left_rows)), tuple(sorted(right_rows)))
+            ResultItem(
+                Category.REVIEW,
+                tuple(sorted(left_rows)),
+                tuple(sorted(right_rows)),
+                # 이유가 섞이면 정의 순서가 앞선 것을 대표로 씀
+                review_reason=next(reason for reason in ReviewReason if reason in reasons),
+            )
         )
     return items
