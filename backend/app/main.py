@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from app.api import compare, health, limits, results, samples, sources
+from app.api.body_limit import BodyLimitMiddleware
 from app.api.errors import error_response, install_error_handlers
 from app.api.state import AppState
 from app.config import ServerLimits, load_limits
@@ -64,6 +65,8 @@ def create_app(
         openapi_url="/api/openapi.json",
         lifespan=lifespan,
     )
+    # 나중에 넣은 오류 처리가 바깥에서 감쌈
+    app.add_middleware(BodyLimitMiddleware)
     install_error_handlers(app)
     for module in (health, limits, sources, samples, compare, results):
         app.include_router(module.router, prefix="/api")
