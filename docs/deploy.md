@@ -2,7 +2,7 @@
 
 Render 무료 웹 서비스에 Docker로 배포한다. GitHub Actions가 검사를 모두 통과한 main 커밋만 배포를 호출한다.
 
-아래 메뉴 이름은 2026년 12월의 Render 문서를 기준으로 적었다. 실제 계정으로 배포해 보지는 않았다.
+아래 메뉴 이름은 2026년 12월의 Render 문서를 기준으로 적었다. 현재 https://tally-desk.onrender.com 에 배포되어 있다.
 
 ## 처음 한 번 설정하는 순서
 
