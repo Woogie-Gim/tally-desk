@@ -125,9 +125,9 @@ def test_열_200개의_긴_이름을_모두_쓴_설정도_통과한다(client: T
     assert compared.status_code == 200
     assert compared.json()["summary"]["counts"]["match"] == 1
 
-    # 이전 열 목록까지 보내는 가장 큰 요청. 긴 이름끼리의 추천은 느려 지금 파일의 이름은 짧게 둠
+    # 이전 열 목록까지 보내는 가장 큰 요청
     previous = {"settings": settings, "left_columns": names, "right_columns": names}
-    body = {**refs([f"열{i}" for i in range(200)]), "mode": "changes", "previous": previous}
+    body = {**refs(names), "mode": "changes", "previous": previous}
     size, suggested = post(PATH, body)
     assert MAX_JSON_BYTES * 0.8 < size <= MAX_JSON_BYTES
     assert suggested.status_code == 200

@@ -22,7 +22,6 @@ _NOT_AMOUNT = ("잔액", "잔고")
 def suggest_settings(
     left: Table, right: Table, mode: CompareMode, template: Template | None = None
 ) -> CompareSettings:
-    pairs = suggest_column_pairs(left, right)
     tolerances = (
         {
             "amount_tolerance": template.amount_tolerance,
@@ -47,6 +46,7 @@ def suggest_settings(
             **tolerances,
         )
 
+    pairs = suggest_column_pairs(left, right)
     key = _find_key(left, right, pairs, template)
     keys = (key,) if key else ()
     if mode is CompareMode.SUMS:
